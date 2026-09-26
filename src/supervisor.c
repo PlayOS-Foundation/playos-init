@@ -277,3 +277,9 @@ static void spawn_dhcpcd(struct playos_init_state *s)
          * all - the opposite of the intent recorded in that comment.) */
         execl("/sbin/dhcpcd", "dhcpcd", "-B", "-q", "-m", "1000",
               (char *)NULL);
+        /* Only reached if execl failed. */
+        _exit(127);
+    }
+
+    playos_log_write(s, "net", "dhcpcd launched (PID %d)", pid);
+}
