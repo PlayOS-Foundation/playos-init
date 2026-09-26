@@ -273,7 +273,7 @@ static void spawn_dhcpcd(struct playos_init_state *s)
          * must work without Wi-Fi. Wired is kept less preferred than Wi-Fi by
          * the metric in /etc/dhcpcd.conf, so bringing up the dock never steals
          * the default route. (An earlier version passed the wireless interface
-         * plus -Z en*/-Z eth*, which meant the wired port never got a lease at
+         * plus -Z en* / -Z eth*, which meant the wired port never got a lease at
          * all - the opposite of the intent recorded in that comment.) */
         execl("/sbin/dhcpcd", "dhcpcd", "-B", "-q", "-m", "1000",
               (char *)NULL);
