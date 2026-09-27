@@ -116,6 +116,19 @@ extern "C" {
 /* playos-net → shell (async) */
 #define PLAYOS_IPC_TYPE_NETWORK_STATE_CHANGED  "NetworkStateChanged"
 
+/* ── Text entry / OSK (Sprint 17, ADR-0013) ──────────────────────────────────
+ * A client asks for text; playos-overlay renders the keyboard and owns the edit
+ * buffer; only the committed string crosses back, to the requester. Trusted clients
+ * reach init on control.sock; games reach the compositor on their playos-v1
+ * connection. See playos-spec/src/runtime-ipc.md. */
+#define PLAYOS_IPC_TYPE_REQUEST_TEXT          "RequestText"
+#define PLAYOS_IPC_TYPE_TEXT_REQUEST_STATE    "TextRequestState"
+#define PLAYOS_IPC_TYPE_TEXT_CHANGED          "TextChanged"
+#define PLAYOS_IPC_TYPE_TEXT_COMMITTED        "TextCommitted"
+#define PLAYOS_IPC_TYPE_TEXT_CANCELLED        "TextCancelled"
+#define PLAYOS_IPC_TYPE_SHOW_KEYBOARD         "ShowKeyboard"
+
+
 /* ── Lifecycle event constants ─────────────────────────────── */
 
 /* These byte values MUST match the PlayOSLifecycleEvent enum in
