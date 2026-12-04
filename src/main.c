@@ -386,6 +386,11 @@ int main(void)
         if (!s->install_mode &&
             access("/usr/bin/playos-ssh-bringup", X_OK) == 0)
             playos_supervisor_spawn_ssh(s);
+
+        /* Sprint 30: dev-only companion. The function itself checks the
+         * marker and binary, so production takes the same path as before. */
+        if (!s->install_mode)
+            playos_supervisor_spawn_devd(s);
     }
 
     /* Stage 3: Set up IPC sockets */

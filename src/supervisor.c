@@ -455,6 +455,17 @@ void playos_supervisor_reap_children(struct playos_init_state *s)
                 signal_num = WTERMSIG(wstatus);
 
             playos_supervisor_installer_exited(s, exit_code, signal_num);
+        } else if (pid == s->devd_pid) {
+            /* Dev companion exited (Sprint 30) */
+            int exit_code = -1;
+            int signal_num = 0;
+
+            if (WIFEXITED(wstatus))
+                exit_code = WEXITSTATUS(wstatus);
+            if (WIFSIGNALED(wstatus))
+                signal_num = WTERMSIG(wstatus);
+
+            playos_supervisor_devd_exited(s, exit_code, signal_num);
         } else if (pid == s->ssh_pid) {
             /* SSH bring-up exited (Sprint 11.6) */
             int exit_code = -1;
@@ -1530,6 +1541,80 @@ void playos_supervisor_ssh_exited(struct playos_init_state *s,
 void playos_supervisor_spawn_ssh(struct playos_init_state *s)
 {
     spawn_ssh(s);
+}
+
+/* ── Dev companion supervision (Sprint 30, dev images only) ─────── */
+
+static void spawn_devd(struct playos_init_state *s)
+{
+    const char *marker = "/etc/playos/devd.enable";
+    const char *path = "/usr/sbin/playos-devd";
+
+    if (access(marker, F_OK) != 0 || access(path, X_OK) != 0)
+        return;
+
+    playos_log_write(s, "sup", "spawning dev companion: %s", path);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        playos_log_write(s, "sup", "devd fork failed: %s", strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        child_log_redirect("/data/log/devd-stderr.log");
+        execl(path, path, NULL);
+        dprintf(STDERR_FILENO, "playos-init: devd exec failed: %s\n",
+                strerror(errno));
+        _exit(127);
+    }
+
+    s->devd_pid = pid;
+    playos_log_write(s, "sup", "dev companion launched (PID %d)", pid);
+}
+
+static int devd_should_restart(struct playos_init_state *s)
+{
+    time_t now = time(NULL);
+    struct playos_restart_info *r = &s->devd_restarts;
+
+    if (now - r->window_start > PLAYOS_DEVD_WINDOW_S) {
+        r->count = 0;
+        r->window_start = now;
+    }
+    r->count++;
+    return (r->count <= PLAYOS_DEVD_MAX_RESTARTS);
+}
+
+static void devd_restart(struct playos_init_state *s)
+{
+    playos_log_write(s, "sup",
+                     "restarting dev companion in %d ms (attempt %d)",
+                     PLAYOS_DEVD_RESTART_DELAY_MS, s->devd_restarts.count);
+    usleep(PLAYOS_DEVD_RESTART_DELAY_MS * 1000);
+    spawn_devd(s);
+}
+
+void playos_supervisor_devd_exited(struct playos_init_state *s,
+                                   int exit_code, int signal_num)
+{
+    s->devd_restarts.last_exit_code = exit_code;
+    s->devd_restarts.last_signal = signal_num;
+
+    playos_log_write(s, "sup",
+                     "dev companion PID %d exited: code=%d signal=%d",
+                     s->devd_pid, exit_code, signal_num);
+    s->devd_pid = 0;
+
+    if (devd_should_restart(s))
+        devd_restart(s);
+    else
+        playos_log_write(s, "sup",
+                         "dev companion restart limit exceeded — continuing without it");
+}
+
+void playos_supervisor_spawn_devd(struct playos_init_state *s)
+{
+    spawn_devd(s);
 }
 
 /* ── Game manifest helpers ──────────────────────────────────────── */

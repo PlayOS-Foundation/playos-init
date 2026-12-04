@@ -27,6 +27,9 @@
 #define PLAYOS_SSH_MAX_RESTARTS           5
 #define PLAYOS_SSH_WINDOW_S               30
 #define PLAYOS_SSH_RESTART_DELAY_MS       250
+#define PLAYOS_DEVD_MAX_RESTARTS          5
+#define PLAYOS_DEVD_WINDOW_S              300
+#define PLAYOS_DEVD_RESTART_DELAY_MS      1000
 #define PLAYOS_GAME_EXIT_TIMEOUT_MS     2000
 #define PLAYOS_GAME_PAUSE_TIMEOUT_MS    500
 #define PLAYOS_LOG_RING_SIZE            (64 * 1024)
@@ -137,6 +140,10 @@ struct playos_init_state {
     /* Developer SSH supervision (Sprint 11.6) */
     pid_t                     ssh_pid;
     struct playos_restart_info ssh_restarts;
+
+    /* Dev companion (Sprint 30, dev images only) */
+    pid_t                     devd_pid;
+    struct playos_restart_info devd_restarts;
 
     /* Game supervision */
     pid_t               game_pid;

@@ -113,6 +113,13 @@ void playos_supervisor_spawn_ssh(struct playos_init_state *s);
 void playos_supervisor_ssh_exited(struct playos_init_state *s,
                                   int exit_code, int signal);
 
+/* Start the dev companion if the dev marker and binary exist (Sprint 30). */
+void playos_supervisor_spawn_devd(struct playos_init_state *s);
+
+/* Handle dev companion exit. Restarts with backoff, warn-only. */
+void playos_supervisor_devd_exited(struct playos_init_state *s,
+                                   int exit_code, int signal);
+
 /* Enter recovery mode (legacy: halts the system with a console banner) */
 void playos_enter_recovery(struct playos_init_state *state, const char *reason);
 
