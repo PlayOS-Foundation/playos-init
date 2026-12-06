@@ -75,6 +75,13 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_THERMAL_STATE_CHANGED  "ThermalStateChanged"
 #define PLAYOS_IPC_TYPE_PERF_PROFILE_CHANGED   "PerfProfileChanged"
 
+/* ── System time (Sprint 47, ADR-0017) ────────────────────── */
+/* shell/devd -> init; replies come back on the same connection like QueryStatus */
+#define PLAYOS_IPC_TYPE_TIME_STATUS        "TimeStatus"
+#define PLAYOS_IPC_TYPE_TIME_STATUS_RESULT "TimeStatusResult"
+#define PLAYOS_IPC_TYPE_SYNC_CLOCK         "SyncClock"
+#define PLAYOS_IPC_TYPE_SET_CLOCK          "SetClock"
+
 /* ── Updates (Sprint 11) ───────────────────────────────────── */
 /* shell → init */
 #define PLAYOS_IPC_TYPE_APPLY_UPDATE       "ApplyUpdate"

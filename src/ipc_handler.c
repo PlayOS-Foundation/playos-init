@@ -30,6 +30,7 @@
 #include "playos-init/thermal.h"
 #include "playos-init/boot_slot.h"
 #include "playos-init/update.h"
+#include "playos-init/time_sync.h"
 #include "playos-init/ipc_handler.h"
 
 /* ── External dependencies ───────────────────────────────────────── */
@@ -270,6 +271,55 @@ static void relay_network_request(struct playos_init_state *s, int client_fd,
  * Handle an incoming IPC message from a client.
  * Returns 0 to keep the connection open, -1 to close it.
  */
+/* Sprint 47: pull an integer field out of the raw JSON body. The IPC parser
+ * only extracts "v" and "type", and these bodies are three fields long — the
+ * same approach the installer target uses. */
+static int
+json_ll_field(const char *json, const char *key, long long *out)
+{
+    char pattern[64];
+    const char *p;
+    char *end = NULL;
+    long long v;
+
+    if (json == NULL || key == NULL || out == NULL)
+        return -1;
+    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
+    p = strstr(json, pattern);
+    if (p == NULL)
+        return -1;
+    p = strchr(p + strlen(pattern), ':');
+    if (p == NULL)
+        return -1;
+    p++;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    errno = 0;
+    v = strtoll(p, &end, 10);
+    if (errno != 0 || end == p)
+        return -1;
+    *out = v;
+    return 0;
+}
+
+static void
+send_time_status(struct playos_init_state *s, int client_fd)
+{
+    char fields[384];
+    struct playos_ipc_message reply;
+
+    if (playos_time_status_fields(s, fields, sizeof(fields)) < 0)
+        return;
+
+    memset(&reply, 0, sizeof(reply));
+    if (playos_ipc_message_from_type(PLAYOS_IPC_PROTOCOL_VERSION,
+                                     PLAYOS_IPC_TYPE_TIME_STATUS_RESULT,
+                                     fields, &reply) != 0)
+        return;
+    (void)playos_ipc_frame_write(client_fd, &reply);
+    playos_ipc_message_free(&reply);
+}
+
 static int handle_message(struct playos_init_state *s, int client_fd,
                           const char *raw_body, size_t body_len)
 {
@@ -942,6 +992,35 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         playos_ipc_message_free(&msg);
         /* Best-effort S3 suspend; never returns with the game stuck. */
         playos_suspend(s);
+        return 0;
+    }
+
+    /* ── System time (Sprint 47, ADR-0017) ───────────────────── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_TIME_STATUS) == 0) {
+        send_time_status(s, client_fd);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_SYNC_CLOCK) == 0) {
+        long long force = 0;
+
+        (void)json_ll_field(msg.json_raw, "force", &force);
+        playos_time_request_sync(s, force != 0);
+        send_time_status(s, client_fd);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_SET_CLOCK) == 0) {
+        long long epoch = 0;
+
+        if (json_ll_field(msg.json_raw, "epoch", &epoch) != 0 ||
+            playos_time_set_epoch(s, epoch) != 0)
+            playos_log_write(s, "ipc", "SetClock rejected (epoch=%lld)",
+                             epoch);
+        send_time_status(s, client_fd);
+        playos_ipc_message_free(&msg);
         return 0;
     }
 

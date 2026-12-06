@@ -33,6 +33,7 @@
 #include "playos-init/ipc_handler.h"
 #include "playos-init/thermal.h"
 #include "playos-init/recovery.h"
+#include "playos-init/time_sync.h"
 
 /* ── Global state ────────────────────────────────────────────────── */
 
@@ -81,11 +82,12 @@ playos_now_ms(void)
  * the in-game COMMAND -> pause-overlay path (shell -> init -> compositor).
  * Waiting on the fds makes init react in milliseconds while still ticking at
  * 1 Hz. SIGCHLD interrupts poll() just as it interrupted nanosleep(). */
-static void
+static int
 playos_wait_for_ipc(struct playos_init_state *s)
 {
-    struct pollfd fds[3];
+    struct pollfd fds[4];
     nfds_t n = 0;
+    int time_idx = -1;
 
     if (s->control_sock_fd >= 0) {
         fds[n].fd = s->control_sock_fd;
@@ -105,14 +107,32 @@ playos_wait_for_ipc(struct playos_init_state *s)
         fds[n].revents = 0;
         n++;
     }
-
-    if (n == 0) {
-        struct timespec ts = { .tv_sec = 1, .tv_nsec = 0 };
-        nanosleep(&ts, NULL);
-        return;
+    /* Sprint 47: the SNTP socket joins the set, and the timeout shrinks to its
+     * deadline — a 1500 ms reply window cannot be met at 1 Hz granularity. */
+    if (s->time.fd >= 0) {
+        fds[n].fd = s->time.fd;
+        fds[n].events = POLLIN;
+        fds[n].revents = 0;
+        time_idx = (int)n;
+        n++;
     }
 
-    (void)poll(fds, n, 1000);
+    {
+        int timeout = playos_time_poll_timeout_ms(s);
+
+        if (n == 0) {
+            struct timespec ts;
+            ts.tv_sec = timeout / 1000;
+            ts.tv_nsec = (long)(timeout % 1000) * 1000000L;
+            nanosleep(&ts, NULL);
+            return 0;
+        }
+
+        if (poll(fds, n, timeout) <= 0)
+            return 0;
+    }
+
+    return (time_idx >= 0 && (fds[time_idx].revents & POLLIN)) ? 1 : 0;
 }
 
 /* S14 P1: boot-time pacing helper. Connect-probe the compositor's Wayland
@@ -423,6 +443,10 @@ int main(void)
         playos_log_open_persistent(s);
         playos_log_write(s, "init", "persistent log opened on /data/log/init.log");
 
+        /* Sprint 47: seed or restore the clock before anything can use it.
+         * Never fatal — a device with no usable clock still boots. */
+        playos_time_boot_init(s);
+
         /* Snapshot the ALSA topology + kernel audio log for on-device
          * diagnostics (best-effort, never fatal). */
         playos_audio_debug_dump();
@@ -654,7 +678,9 @@ int main(void)
 
         /* Wait for IPC or the next 1 Hz tick — see playos_wait_for_ipc().
          * SIGCHLD still interrupts the wait. */
-        playos_wait_for_ipc(s);
+        if (playos_wait_for_ipc(s))
+            playos_time_poll_fd(s);
+        playos_time_tick(s);
     }
 
     /* Unreachable — PID 1 never returns */

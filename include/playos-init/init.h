@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#include <time.h>
 
 /* ── Constants ───────────────────────────────────────────────────── */
 
@@ -93,6 +94,54 @@ struct playos_restart_info {
 struct playos_init_state;
 void playos_boot_mark(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void playos_boot_marks_persist(struct playos_init_state *s);
+
+/* ── System time (Sprint 47, ADR-0017) ─────────────────────────────
+ *
+ * The state machine lives in src/time_sync.c; this is its state. It is a
+ * plain struct member of playos_init_state so PID 1 keeps exactly one global
+ * mutable object. */
+enum playos_time_source {
+    PLAYOS_TIME_SRC_NONE = 0,
+    PLAYOS_TIME_SRC_FIRMWARE,
+    PLAYOS_TIME_SRC_FLOOR,
+    PLAYOS_TIME_SRC_MANUAL,
+    PLAYOS_TIME_SRC_NTP
+};
+
+enum playos_time_reason {
+    PLAYOS_TIME_REASON_NONE = 0,
+    PLAYOS_TIME_REASON_NO_NETWORK,
+    PLAYOS_TIME_REASON_NTP_TIMEOUT,
+    PLAYOS_TIME_REASON_NTP_BAD_REPLY,
+    PLAYOS_TIME_REASON_CLOCK_IMPLAUSIBLE
+};
+
+enum playos_time_phase {
+    PLAYOS_TIME_PHASE_OFF = 0,
+    PLAYOS_TIME_PHASE_WAIT_NET,
+    PLAYOS_TIME_PHASE_WAIT_REPLY,
+    PLAYOS_TIME_PHASE_BACKOFF
+};
+
+#define PLAYOS_TIME_MAX_SERVERS 3
+#define PLAYOS_TIME_HOST_LEN    64
+
+struct playos_time_state {
+    int      fd;              /* SNTP socket, -1 when none */
+    int      armed;           /* sync wanted; waiting for network or reply */
+    int      phase;           /* enum playos_time_phase */
+    int      server_idx;
+    int      rounds;
+    int      source;          /* enum playos_time_source */
+    int      synced;          /* last exchange accepted */
+    int      last_reason;     /* enum playos_time_reason */
+    int      offset_ms;       /* last applied offset */
+    time_t   last_sync;       /* 0 = never */
+    long long deadline_ms;    /* monotonic deadline for the current phase */
+    uint8_t  tx[48];          /* last request, for the origin check */
+    char     servers[PLAYOS_TIME_MAX_SERVERS][PLAYOS_TIME_HOST_LEN];
+    int      server_count;
+};
 
 struct playos_init_state {
     /* Boot */
@@ -181,6 +230,9 @@ struct playos_init_state {
     /* A/B boot slots + updates (Sprint 11) */
     int efi_mounted;           /* ESP mounted at /EFI (rw, for boot.json) */
     int boot_slot_marked_good; /* one-shot healthy-boot gate */
+
+    /* System time (Sprint 47) */
+    struct playos_time_state time;
 };
 
 /* ── Global state accessor ───────────────────────────────────────── */

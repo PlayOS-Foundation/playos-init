@@ -21,6 +21,7 @@
 
 #include "playos-init/init.h"
 #include "playos-init/shutdown.h"
+#include "playos-init/time_sync.h"
 
 /* IPC framing/type constants (bundled from playos-runtime) */
 #include "ipc.h"
@@ -156,6 +157,11 @@ void playos_suspend(struct playos_init_state *s)
             playos_log_write(s, "shutdown", "suspend write failed");
         fclose(f);
         playos_log_write(s, "shutdown", "system resumed");
+
+        /* Sprint 47: the kernel corrects the clock from the persistent clock
+         * on resume; verify it is still plausible and re-sync when it is not
+         * (or when the last sync has gone stale). Never blocks. */
+        playos_time_after_resume(s);
     }
 
     /* Resume (or immediate un-suspend) — never leave the game stuck. */

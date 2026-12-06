@@ -34,6 +34,7 @@ set(PLAYOS_INIT_SOURCES
     src/boot_slot.c
     src/boot_media.c
     src/update.c
+    src/time_sync.c
     # Sprint 12 security sandbox
     src/security/sandbox.c
     src/security/landlock.c
@@ -61,6 +62,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/update.h
     include/playos-init/sha256.h
     include/playos-init/security.h
+    include/playos-init/time_sync.h
 )
 
 # ── Executable ──────────────────────────────────────────────────────
@@ -156,6 +158,15 @@ if(BUILD_TESTS)
     target_include_directories(test_hwmon_names PRIVATE include)
     target_compile_options(test_hwmon_names PRIVATE -Wall -Wextra)
     add_test(NAME hwmon_names COMMAND test_hwmon_names)
+
+    # Sprint 47: SNTP maths and the status field list (ADR-0017)
+    add_executable(test_time_sync
+        tests/host/test_time_sync.c
+        src/time_sync.c
+    )
+    target_include_directories(test_time_sync PRIVATE include)
+    target_compile_options(test_time_sync PRIVATE -Wall -Wextra)
+    add_test(NAME time_sync COMMAND test_time_sync)
 
     # S15-T7: kernel command-line parsing (playos.autostart)
     add_executable(test_cmdline

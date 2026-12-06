@@ -41,4 +41,7 @@ void playos_init_state_init(struct playos_init_state *s)
     s->suspend_pending = 0;
     s->efi_mounted = 0;
     s->boot_slot_marked_good = 0;
+    /* Sprint 47: fd 0 is a valid descriptor — the SNTP socket must start at -1
+     * or the first poll would read the console (same class of bug as G-038). */
+    s->time.fd = -1;
 }
