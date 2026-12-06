@@ -151,6 +151,36 @@ test_plausibility(void)
 }
 
 static void
+test_floor_validity(void)
+{
+    struct tm tm;
+    time_t t;
+
+    /* A floor from 2026 must be accepted while the firmware clock says 2025 —
+     * that is the whole point of the file. */
+    memset(&tm, 0, sizeof(tm));
+    tm.tm_year = 2026 - 1900;
+    tm.tm_mon = 11;
+    tm.tm_mday = 6;
+    t = timegm(&tm);
+    assert(playos_time_floor_valid(t));
+
+    /* Implausible and non-positive values are refused. */
+    memset(&tm, 0, sizeof(tm));
+    tm.tm_year = 2019 - 1900;
+    tm.tm_mday = 1;
+    assert(!playos_time_floor_valid(timegm(&tm)));
+    assert(!playos_time_floor_valid(0));
+    assert(!playos_time_floor_valid(-1));
+
+    /* Absurdly far ahead (long past the build year) is corrupt. */
+    memset(&tm, 0, sizeof(tm));
+    tm.tm_year = 2099 - 1900;
+    tm.tm_mday = 1;
+    assert(!playos_time_floor_valid(timegm(&tm)));
+}
+
+static void
 test_status_fields_shape(void)
 {
     struct playos_init_state s;
@@ -187,6 +217,7 @@ main(void)
     test_timestamp_conversion();
     test_offset_formula();
     test_plausibility();
+    test_floor_validity();
     test_status_fields_shape();
 
     printf("test_time_sync: all assertions passed\n");

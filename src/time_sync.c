@@ -114,6 +114,33 @@ build_year(void)
     return atoi(d + 7);
 }
 
+static int
+unix_year(time_t t)
+{
+    struct tm tm;
+
+    if (t <= 0 || gmtime_r(&t, &tm) == NULL)
+        return 0;
+    return tm.tm_year + 1900;
+}
+
+int
+playos_time_floor_valid(time_t t)
+{
+    int year = unix_year(t);
+
+    /* Deliberately not compared against time(NULL): when the firmware clock is
+     * the thing that is wrong, a correct floor looks like it is in the future,
+     * and rejecting it is exactly the bug this rule exists to avoid. Bound it
+     * against the build instead — a floor cannot be from after the OS was
+     * built. */
+    if (year < PLAYOS_TIME_MIN_YEAR)
+        return 0;
+    if (year > build_year() + 1)
+        return 0;
+    return 1;
+}
+
 const char *
 playos_time_source_name(int source)
 {
@@ -240,10 +267,7 @@ floor_read(time_t *out)
     v = strtoll(buf, &end, 10);
     if (errno != 0 || end == buf || v <= 0)
         return -1;
-    /* A floor from the future is corrupt or hostile: refuse it. */
-    if ((time_t)v > time(NULL) + 86400)
-        return -1;
-    if (!playos_time_plausible((time_t)v))
+    if (!playos_time_floor_valid((time_t)v))
         return -1;
 
     *out = (time_t)v;

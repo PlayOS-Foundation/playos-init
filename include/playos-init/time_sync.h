@@ -62,6 +62,11 @@ int  playos_time_status_fields(struct playos_init_state *s, char *buf, size_t sz
 /* True when a wall clock is plausible enough for TLS (year >= 2024). */
 int  playos_time_plausible(time_t t);
 
+/* True when a persisted floor value may be used. Bounded against the build
+ * year rather than the current clock, so a correct floor is still accepted
+ * while the firmware clock is behind it. */
+int  playos_time_floor_valid(time_t t);
+
 const char *playos_time_source_name(int source);
 const char *playos_time_reason_name(int reason);
 
