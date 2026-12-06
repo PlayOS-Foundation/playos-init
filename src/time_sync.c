@@ -78,18 +78,18 @@ realtime_us(void)
     return (int64_t)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000L;
 }
 
-static void
+static int
 set_realtime_us(int64_t unix_us)
 {
     struct timespec ts;
 
     if (unix_us <= 0)
-        return;
+        return -1;
     ts.tv_sec = (time_t)(unix_us / 1000000LL);
     ts.tv_nsec = (long)(unix_us % 1000000LL) * 1000L;
     /* No logging here: also called from boot seeding, where the log may not be
      * open yet. Callers log the outcome. */
-    (void)clock_settime(CLOCK_REALTIME, &ts);
+    return clock_settime(CLOCK_REALTIME, &ts) == 0 ? 0 : -1;
 }
 
 int
@@ -320,6 +320,8 @@ status_write(struct playos_init_state *s)
     if (len < 0 || (size_t)len >= sizeof(body))
         return;
 
+    /* Boot seeding runs before the IPC server creates /run/playos. */
+    mkdir("/run/playos", 0755);
     snprintf(path, sizeof(path), "%s.tmp", PLAYOS_TIME_STATUS_PATH);
     fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0)
@@ -540,8 +542,17 @@ apply_offset(struct playos_init_state *s, int64_t offset_us, int64_t now_us)
         return;
     }
 
-    if (offset_us >= PLAYOS_TIME_STEP_US || offset_us <= -PLAYOS_TIME_STEP_US)
-        set_realtime_us(new_us);
+    if (offset_us >= PLAYOS_TIME_STEP_US || offset_us <= -PLAYOS_TIME_STEP_US) {
+        if (set_realtime_us(new_us) != 0) {
+            /* Refusing to claim a sync we could not apply keeps the status
+             * honest: a non-root caller gets EPERM, pid 1 gets zero. */
+            playos_log_write(s, "time", "clock_settime failed: %s",
+                             strerror(errno));
+            s->time.last_reason = PLAYOS_TIME_REASON_CLOCK_IMPLAUSIBLE;
+            next_server(s);
+            return;
+        }
+    }
 
     s->time.source = PLAYOS_TIME_SRC_NTP;
     s->time.synced = 1;
