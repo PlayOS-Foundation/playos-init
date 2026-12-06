@@ -122,6 +122,10 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_NETWORK_STATUS_REPORT  "NetworkStatusReport"
 /* playos-net → shell (async) */
 #define PLAYOS_IPC_TYPE_NETWORK_STATE_CHANGED  "NetworkStateChanged"
+/* shell/devd → init → playos-net: delete a stored profile (Sprint 48) */
+#define PLAYOS_IPC_TYPE_FORGET_NETWORK         "ForgetNetwork"
+#define PLAYOS_IPC_TYPE_FORGET_NETWORK_ACK     "ForgetNetworkAck"
+#define PLAYOS_IPC_TYPE_FORGET_NETWORK_ERROR   "ForgetNetworkError"
 
 /* ── Text entry / OSK (Sprint 17, ADR-0013) ──────────────────────────────────
  * A client asks for text; playos-overlay renders the keyboard and owns the edit

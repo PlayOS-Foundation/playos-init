@@ -359,7 +359,8 @@ static int handle_message(struct playos_init_state *s, int client_fd,
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_SCAN_NETWORKS) == 0 ||
         strcmp(msg.type, PLAYOS_IPC_TYPE_CONNECT_NETWORK) == 0 ||
         strcmp(msg.type, PLAYOS_IPC_TYPE_DISCONNECT_NETWORK) == 0 ||
-        strcmp(msg.type, PLAYOS_IPC_TYPE_NETWORK_STATUS) == 0) {
+        strcmp(msg.type, PLAYOS_IPC_TYPE_NETWORK_STATUS) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_FORGET_NETWORK) == 0) {
         relay_network_request(s, client_fd, &msg);
         playos_ipc_message_free(&msg);
         return 0;
