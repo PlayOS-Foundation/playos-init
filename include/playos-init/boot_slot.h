@@ -14,6 +14,33 @@
 /* boot.json lives on the EFI System Partition, which init mounts at /EFI. */
 #define PLAYOS_BOOT_JSON_PATH "/EFI/playos/boot.json"
 
+/* Sprint 46 / ADR-0016: ESP-relative state used by the boot manager. */
+#define PLAYOS_BOOT_MANAGER_PATH  "/EFI/playos/manager"
+#define PLAYOS_BOOT_PAYLOAD_A     "/EFI/playos/boot-a.efi"
+#define PLAYOS_BOOT_SELECTOR_PATH "/EFI/playos/boot-slot"
+#define PLAYOS_BOOT_ATTEMPTS_PATH "/EFI/playos/boot-attempts"
+#define PLAYOS_BOOT_FAILED_PATH   "/EFI/playos/boot-failed"
+
+/*
+ * Boot-A/B helpers (Sprint 46). `efi_root` is the ESP mount point ("/EFI" in
+ * production); tests pass a temporary directory containing `playos/`.
+ */
+
+/* 1 when the manager marker and slot-A payload exist (manager mode). */
+int playos_boot_ab_present(const char *efi_root);
+
+/* Selected slot ('a'/'b'), or 0 when the selector is missing/invalid. */
+char playos_boot_selector_read(const char *efi_root);
+
+/* Atomically write the selector. 0 / -1. */
+int playos_boot_selector_write(const char *efi_root, char slot);
+
+/* Reset the manager's attempt counter to 0. 0 / -1. */
+int playos_boot_attempts_reset(const char *efi_root);
+
+/* Read and remove the failed-slot marker; 0 when absent. */
+char playos_boot_failed_take(const char *efi_root);
+
 /* Per-slot accounting recorded in boot.json. */
 struct boot_slot_info {
     char version[64];

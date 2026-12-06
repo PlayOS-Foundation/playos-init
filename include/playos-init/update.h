@@ -30,16 +30,26 @@ enum {
     UPDATE_ERR_SIGNATURE_INVALID  = -3,
     UPDATE_ERR_UPDATE_IN_PROGRESS = -4,
     UPDATE_ERR_GAME_RUNNING       = -5,
-    UPDATE_ERR_INTERNAL           = -6
+    UPDATE_ERR_INTERNAL           = -6,
+    UPDATE_ERR_BOOT_AB_REQUIRES_V2 = -7
+};
+
+struct update_payload {
+    char     kind[8];
+    uint64_t size;
+    uint64_t offset;           /* byte offset of this payload in the bundle */
+    char     sha256[65];
 };
 
 struct update_info {
     char     format[32];
     char     version[64];
-    uint64_t payload_size;
-    uint64_t payload_offset;   /* byte offset of the payload in the bundle */
+    uint64_t payload_size;     /* rootfs payload (legacy alias) */
+    uint64_t payload_offset;   /* byte offset of the rootfs payload */
     char     payload_sha256[65];
     char     sig_alg[32];
+    int      payload_count;
+    struct update_payload payloads[2];
 };
 
 /* Human-readable reason string for an update_* return code. */

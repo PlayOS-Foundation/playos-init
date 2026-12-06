@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/reboot.h>
 #include <time.h>
 #include <dirent.h>
 #include <limits.h>
@@ -1315,6 +1316,45 @@ static int live_boot_forced(void)
     return forced;
 }
 
+/*
+ * Sprint 46 / ADR-0016: the selected slot's rootfs cannot be mounted. Mark it
+ * bad and hand back to the manager by flipping the selector and rebooting once.
+ * If the other slot is empty or already bad, stay in the initramfs for USB
+ * recovery instead of looping.
+ */
+static void
+boot_chain_failover(struct playos_init_state *s, struct boot_slot_state *bs)
+{
+    char from = bs->active_slot;
+    char other = (from == 'a') ? 'b' : 'a';
+    struct boot_slot_info *cur = (from == 'a') ? &bs->slot_a : &bs->slot_b;
+    struct boot_slot_info *next = (other == 'a') ? &bs->slot_a : &bs->slot_b;
+
+    if (next->version[0] == '\0' || strcmp(next->health, "bad") == 0) {
+        playos_log_write(s, "init",
+                         "boot chain: slot %c unusable and no healthy fallback "
+                         "(slot %c health=%s) — staying in initramfs",
+                         from, other, next->health);
+        return;
+    }
+
+    snprintf(cur->health, sizeof(cur->health), "bad");
+    bs->active_slot = other;
+    if (boot_slot_write(PLAYOS_BOOT_JSON_PATH, bs) != 0) {
+        playos_log_write(s, "init",
+                         "boot chain: failed to update boot.json — staying in "
+                         "initramfs");
+        return;
+    }
+    (void)playos_boot_selector_write("/EFI", other);
+    (void)playos_boot_attempts_reset("/EFI");
+    playos_log_write(s, "init",
+                     "boot chain: rootfs for slot %c failed — rebooting into "
+                     "slot %c", from, other);
+    sync();
+    reboot(RB_AUTOBOOT);
+}
+
 int playos_pivot_to_active_slot(struct playos_init_state *s)
 {
     /* Installer boots always run from the removable boot medium's
@@ -1422,17 +1462,27 @@ int playos_pivot_to_active_slot(struct playos_init_state *s)
         fclose(mounts);
     }
 
-    /* Select the active slot from boot.json (safe default: slot a). */
+    /* Select the active slot: the manager's selector wins when present,
+     * otherwise boot.json (safe default: slot a). */
     struct boot_slot_state bs;
     boot_slot_read(PLAYOS_BOOT_JSON_PATH, &bs);
+    if (playos_boot_ab_present("/EFI")) {
+        char selected = playos_boot_selector_read("/EFI");
+        if (selected && selected != bs.active_slot) {
+            bs.active_slot = selected;
+            (void)boot_slot_write(PLAYOS_BOOT_JSON_PATH, &bs);
+        }
+    }
     const char *label = (bs.active_slot == 'b') ? "playos-b" : "playos-a";
-    playos_boot_mark("pivot: boot.json read (active=%c -> %s)", bs.active_slot, label);
+    playos_boot_mark("pivot: slot read (active=%c -> %s)", bs.active_slot, label);
 
     char dev[128] = {0};
     if (playos_find_partition_by_label(label, dev, sizeof(dev)) != 0) {
         playos_log_write(s, "init",
                          "no %s partition found — staying in initramfs",
                          label);
+        if (playos_boot_ab_present("/EFI"))
+            boot_chain_failover(s, &bs);
         return 1;
     }
 
@@ -1446,6 +1496,8 @@ int playos_pivot_to_active_slot(struct playos_init_state *s)
                          "active slot %s is not a raw squashfs (%s) — "
                          "staying in initramfs", label, strerror(errno));
         rmdir("/mnt/newroot");
+        if (playos_boot_ab_present("/EFI"))
+            boot_chain_failover(s, &bs);
         return 1;
     }
 

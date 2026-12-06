@@ -354,3 +354,106 @@ void playos_boot_mark_good_once(struct playos_init_state *s)
         dprintf(STDERR_FILENO,
                 "playos-init: failed to mark boot slot good\n");
 }
+
+/* ── Boot-A/B helpers (Sprint 46 / ADR-0016) ──────────────────────── */
+
+static int
+join_path(char *out, size_t outsz, const char *root, const char *rel)
+{
+    int n = snprintf(out, outsz, "%s/%s", root, rel);
+    return (n < 0 || (size_t)n >= outsz) ? -1 : 0;
+}
+
+int
+playos_boot_ab_present(const char *efi_root)
+{
+    char manager[PATH_MAX], payload[PATH_MAX];
+    if (!efi_root ||
+        join_path(manager, sizeof(manager), efi_root, "playos/manager") != 0 ||
+        join_path(payload, sizeof(payload), efi_root,
+                  "EFI/playos/boot-a.efi") != 0)
+        return 0;
+    return access(manager, F_OK) == 0 && access(payload, F_OK) == 0;
+}
+
+char
+playos_boot_selector_read(const char *efi_root)
+{
+    char path[PATH_MAX], buf[2] = {0};
+    if (!efi_root ||
+        join_path(path, sizeof(path), efi_root, "playos/boot-slot") != 0)
+        return 0;
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    ssize_t n = read(fd, buf, 1);
+    close(fd);
+    if (n != 1)
+        return 0;
+    return (buf[0] == 'a' || buf[0] == 'b') ? buf[0] : 0;
+}
+
+static int
+write_state_file(const char *root, const char *rel, const char *text)
+{
+    char path[PATH_MAX], tmp[PATH_MAX];
+    if (!root ||
+        join_path(path, sizeof(path), root, rel) != 0)
+        return -1;
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (n < 0 || (size_t)n >= sizeof(tmp))
+        return -1;
+
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return -1;
+    size_t len = strlen(text);
+    int rc = (write(fd, text, len) == (ssize_t)len && fsync(fd) == 0) ? 0 : -1;
+    close(fd);
+    if (rc != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    if (rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+int
+playos_boot_selector_write(const char *efi_root, char slot)
+{
+    char text[2];
+    if (slot != 'a' && slot != 'b')
+        return -1;
+    text[0] = slot;
+    text[1] = '\0';
+    return write_state_file(efi_root, "playos/boot-slot", text);
+}
+
+int
+playos_boot_attempts_reset(const char *efi_root)
+{
+    return write_state_file(efi_root, "playos/boot-attempts", "0\n");
+}
+
+char
+playos_boot_failed_take(const char *efi_root)
+{
+    char path[PATH_MAX], buf[2] = {0};
+    if (!efi_root ||
+        join_path(path, sizeof(path), efi_root, "playos/boot-failed") != 0)
+        return 0;
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    ssize_t n = read(fd, buf, 1);
+    close(fd);
+    unlink(path);
+    if (n != 1)
+        return 0;
+    return (buf[0] == 'a' || buf[0] == 'b') ? buf[0] : 0;
+}

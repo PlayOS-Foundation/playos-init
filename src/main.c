@@ -305,11 +305,41 @@ int main(void)
         if (s->efi_mounted && !already_pivoted &&
             playos_booted_from_usb() != 1) {
             struct boot_slot_state bs;
+            int boot_ab = playos_boot_ab_present("/EFI");
+
+            /* Sprint 46 / ADR-0016: the manager's selector is authoritative.
+             * Reconcile boot.json *before* counting, or a manager failover
+             * would increment (and roll back) the slot it just left. */
+            if (boot_ab) {
+                char selected = playos_boot_selector_read("/EFI");
+                if (!selected) {
+                    selected = 'a';
+                    (void)playos_boot_selector_write("/EFI", selected);
+                }
+                if (access(PLAYOS_BOOT_JSON_PATH, F_OK) == 0 &&
+                    boot_slot_read(PLAYOS_BOOT_JSON_PATH, &bs) == 0 &&
+                    bs.active_slot != selected) {
+                    bs.active_slot = selected;
+                    if (boot_slot_write(PLAYOS_BOOT_JSON_PATH, &bs) != 0)
+                        playos_log_write(s, "init",
+                                         "WARN: failed to reconcile boot.json "
+                                         "to selector %c", selected);
+                    else
+                        playos_log_write(s, "init",
+                                         "boot selector %c reconciled with "
+                                         "boot.json", selected);
+                }
+            }
+
             if (boot_slot_increment(PLAYOS_BOOT_JSON_PATH, &bs)) {
                 playos_log_write(s, "init",
                                  "boot slot %c failed too many times — "
                                  "rolling back", bs.active_slot);
                 boot_slot_rollback(PLAYOS_BOOT_JSON_PATH, &bs);
+                if (boot_ab) {
+                    (void)playos_boot_selector_write("/EFI", bs.active_slot);
+                    (void)playos_boot_attempts_reset("/EFI");
+                }
                 sync();
                 reboot(RB_AUTOBOOT);
             }
@@ -334,6 +364,25 @@ int main(void)
                                      "created default boot.json (slot A good)");
                 }
             }
+        } else if (s->efi_mounted && already_pivoted &&
+                   playos_boot_ab_present("/EFI")) {
+            /* Second init: the pivot succeeded, so the boot payload and the
+             * rootfs pair are proven. Clear the manager's attempt counter and
+             * consume a failover marker left by the manager. */
+            char failed = playos_boot_failed_take("/EFI");
+            if (failed) {
+                struct boot_slot_state bs2;
+                if (boot_slot_read(PLAYOS_BOOT_JSON_PATH, &bs2) == 0) {
+                    struct boot_slot_info *slot =
+                        (failed == 'a') ? &bs2.slot_a : &bs2.slot_b;
+                    snprintf(slot->health, sizeof(slot->health), "bad");
+                    (void)boot_slot_write(PLAYOS_BOOT_JSON_PATH, &bs2);
+                }
+                playos_log_write(s, "init",
+                                 "boot manager failed slot %c — marked bad",
+                                 failed);
+            }
+            (void)playos_boot_attempts_reset("/EFI");
         }
     } else {
         playos_log_write(s, "init",

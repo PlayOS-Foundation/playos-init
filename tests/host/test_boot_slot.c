@@ -13,6 +13,8 @@
 #include <assert.h>
 #include <unistd.h>
 #include <limits.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "playos-init/boot_slot.h"
 #include "playos-init/update.h"
@@ -114,6 +116,68 @@ static size_t build_bundle(unsigned char **out, const unsigned char *payload,
     return total;
 }
 
+static size_t build_bundle_v2(unsigned char **out,
+                              const unsigned char *rootfs, size_t rootfs_len,
+                              const unsigned char *boot, size_t boot_len)
+{
+    unsigned char d1[32], d2[32];
+    sha256_ctx ctx;
+    sha256_init(&ctx);
+    sha256_update(&ctx, rootfs, rootfs_len);
+    sha256_final(&ctx, d1);
+    sha256_init(&ctx);
+    sha256_update(&ctx, boot, boot_len);
+    sha256_final(&ctx, d2);
+
+    char h1[65], h2[65];
+    sha256_hex(d1, 32, h1);
+    sha256_hex(d2, 32, h2);
+
+    char header[768];
+    int hlen = snprintf(header, sizeof(header),
+        "{\"format\":\"playosb-2\",\"version\":\"9.9.9\","
+        "\"payloads\":[{\"kind\":\"rootfs\",\"size\":%zu,\"sha256\":\"%s\"},"
+        "{\"kind\":\"boot\",\"size\":%zu,\"sha256\":\"%s\"}],"
+        "\"sig_alg\":\"hmac-sha256-dev\"}",
+        rootfs_len, h1, boot_len, h2);
+    assert(hlen > 0 && (size_t)hlen < sizeof(header));
+
+    unsigned char head[8];
+    memcpy(head, PLAYOS_UPDATE_MAGIC, 4);
+    le32_enc((uint32_t)hlen, head + 4);
+
+    unsigned char hmac[32];
+    sha256_hmac_ctx hctx;
+    sha256_hmac_init(&hctx, (const unsigned char *)PLAYOS_UPDATE_KEY,
+                     strlen(PLAYOS_UPDATE_KEY));
+    sha256_hmac_update(&hctx, head, 8);
+    sha256_hmac_update(&hctx, (const unsigned char *)header, (size_t)hlen);
+    sha256_hmac_update(&hctx, rootfs, rootfs_len);
+    sha256_hmac_update(&hctx, boot, boot_len);
+    sha256_hmac_final(&hctx, hmac);
+
+    char sig_hex[65];
+    sha256_hex(hmac, 32, sig_hex);
+
+    size_t total = 8 + (size_t)hlen + rootfs_len + boot_len + 4 + 64;
+    unsigned char *buf = malloc(total);
+    assert(buf != NULL);
+
+    size_t off = 0;
+    memcpy(buf + off, head, 8); off += 8;
+    memcpy(buf + off, header, (size_t)hlen); off += (size_t)hlen;
+    memcpy(buf + off, rootfs, rootfs_len); off += rootfs_len;
+    memcpy(buf + off, boot, boot_len); off += boot_len;
+    unsigned char slen[4];
+    le32_enc(64, slen);
+    memcpy(buf + off, slen, 4); off += 4;
+    memcpy(buf + off, sig_hex, 64); off += 64;
+    assert(off == total);
+
+    *out = buf;
+    return total;
+}
+
 static void write_file(const char *path, const unsigned char *data, size_t len)
 {
     FILE *f = fopen(path, "wb");
@@ -135,11 +199,51 @@ static void make_default_state(struct boot_slot_state *st)
     snprintf(st->slot_b.health, sizeof(st->slot_b.health), "empty");
 }
 
+static void test_boot_ab(const char *dir)
+{
+    char playos[PATH_MAX], efi_dir[PATH_MAX], efi_playos[PATH_MAX], p[PATH_MAX];
+    snprintf(playos, sizeof(playos), "%s/playos", dir);
+    snprintf(efi_dir, sizeof(efi_dir), "%s/EFI", dir);
+    snprintf(efi_playos, sizeof(efi_playos), "%s/EFI/playos", dir);
+    assert(mkdir(playos, 0755) == 0);
+    assert(mkdir(efi_dir, 0755) == 0);
+    assert(mkdir(efi_playos, 0755) == 0);
+
+    assert(playos_boot_ab_present(dir) == 0);
+
+    snprintf(p, sizeof(p), "%s/manager", playos);
+    write_file(p, (const unsigned char *)"1\n", 2);
+    snprintf(p, sizeof(p), "%s/boot-a.efi", efi_playos);
+    write_file(p, (const unsigned char *)"x", 1);
+    assert(playos_boot_ab_present(dir) == 1);
+
+    assert(playos_boot_selector_read(dir) == 0);
+    assert(playos_boot_selector_write(dir, 'b') == 0);
+    assert(playos_boot_selector_read(dir) == 'b');
+    assert(playos_boot_selector_write(dir, 'x') == -1);
+
+    assert(playos_boot_attempts_reset(dir) == 0);
+    snprintf(p, sizeof(p), "%s/boot-attempts", playos);
+    char buf[8] = {0};
+    int fd = open(p, O_RDONLY);
+    assert(fd >= 0 && read(fd, buf, sizeof(buf) - 1) > 0);
+    close(fd);
+    assert(strcmp(buf, "0\n") == 0);
+
+    snprintf(p, sizeof(p), "%s/boot-failed", playos);
+    write_file(p, (const unsigned char *)"a\n", 2);
+    assert(playos_boot_failed_take(dir) == 'a');
+    assert(playos_boot_failed_take(dir) == 0);
+
+    printf("PASS: boot A/B selector, attempts and failed marker\n");
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/playos-bootslot-XXXXXX";
     char *dir = mkdtemp(tmpl);
     assert(dir != NULL);
+    test_boot_ab(dir);
 
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/boot.json", dir);
@@ -261,6 +365,39 @@ int main(void)
     rc = update_verify(bad_path, &info);
     assert(rc == UPDATE_ERR_INVALID_BUNDLE);
     printf("PASS: update_verify rejects bad magic\n");
+
+    /* 9b. v2 bundle: two payloads verified, tampered boot payload rejected. */
+    const unsigned char rootfs_pl[] = "ROOTFS-PAYLOAD-v2";
+    const unsigned char boot_pl[] = "BOOT-EFI-PAYLOAD-v2";
+    unsigned char *bundle2 = NULL;
+    size_t bundle2_len = build_bundle_v2(
+        &bundle2, rootfs_pl, sizeof(rootfs_pl) - 1,
+        boot_pl, sizeof(boot_pl) - 1);
+    char v2_path[PATH_MAX];
+    snprintf(v2_path, sizeof(v2_path), "%s/v2.playosb", dir);
+    write_file(v2_path, bundle2, bundle2_len);
+
+    rc = update_verify(v2_path, &info);
+    assert(rc == UPDATE_OK);
+    assert(strcmp(info.format, "playosb-2") == 0);
+    assert(info.payload_count == 2);
+    assert(strcmp(info.payloads[0].kind, "rootfs") == 0);
+    assert(strcmp(info.payloads[1].kind, "boot") == 0);
+    assert(info.payload_size == sizeof(rootfs_pl) - 1);
+    assert(info.payloads[1].offset ==
+           info.payloads[0].offset + info.payloads[0].size);
+    printf("PASS: update_verify accepts v2 rootfs+boot bundle\n");
+
+    free(bad);
+    bad = malloc(bundle2_len);
+    assert(bad != NULL);
+    memcpy(bad, bundle2, bundle2_len);
+    bad[info.payloads[1].offset] ^= 0x01;
+    snprintf(bad_path, sizeof(bad_path), "%s/v2-bad-boot.playosb", dir);
+    write_file(bad_path, bad, bundle2_len);
+    rc = update_verify(bad_path, &info);
+    assert(rc == UPDATE_ERR_INVALID_BUNDLE);
+    printf("PASS: update_verify rejects tampered boot payload\n");
 
     /* 10. update_apply_at writes the payload into the inactive slot and
      * flips boot.json to that slot (active a -> b). */

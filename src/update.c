@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -134,6 +135,72 @@ static int json_u64(const char *json, const char *key, uint64_t *out)
 
 /* ── Verification ─────────────────────────────────────────────────── */
 
+static int
+parse_payloads_v2(const char *header, uint64_t base, struct update_info *out,
+                  uint64_t *total)
+{
+    const char *p = strstr(header, "\"payloads\"");
+    if (!p)
+        return -1;
+    p = strchr(p, '[');
+    if (!p)
+        return -1;
+    p++;
+
+    int n = 0;
+    uint64_t offset = base;
+    while (n < 2) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',')
+            p++;
+        if (*p == ']' || *p == '\0')
+            break;
+        if (*p != '{')
+            return -1;
+        const char *end = strchr(p, '}');
+        if (!end)
+            return -1;
+        size_t len = (size_t)(end - p) + 1;
+        if (len >= 512)
+            return -1;
+        char obj[512];
+        memcpy(obj, p, len);
+        obj[len] = '\0';
+
+        struct update_payload *pl = &out->payloads[n];
+        if (json_string(obj, "kind", pl->kind, sizeof(pl->kind)) != 0 ||
+            json_u64(obj, "size", &pl->size) != 0 ||
+            json_string(obj, "sha256", pl->sha256, sizeof(pl->sha256)) != 0 ||
+            strlen(pl->sha256) != 64 || pl->size == 0)
+            return -1;
+        pl->offset = offset;
+        offset += pl->size;
+        n++;
+        p = end + 1;
+    }
+    if (n != 2)
+        return -1;
+
+    int rootfs = -1, boot = -1;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(out->payloads[i].kind, "rootfs") == 0)
+            rootfs = i;
+        else if (strcmp(out->payloads[i].kind, "boot") == 0)
+            boot = i;
+        else
+            return -1;
+    }
+    if (rootfs < 0 || boot < 0)
+        return -1;
+
+    out->payload_count = 2;
+    out->payload_size = out->payloads[rootfs].size;
+    out->payload_offset = out->payloads[rootfs].offset;
+    snprintf(out->payload_sha256, sizeof(out->payload_sha256), "%s",
+             out->payloads[rootfs].sha256);
+    *total = offset - base;
+    return 0;
+}
+
 int update_verify(const char *path, struct update_info *out)
 {
     if (!path || !out)
@@ -183,44 +250,62 @@ int update_verify(const char *path, struct update_info *out)
     }
     header[header_len] = '\0';
 
-    /* Parse header fields into locals before touching `out`. */
     char format[32];
     char version[64];
-    uint64_t payload_size = 0;
-    char payload_sha256[65];
     char sig_alg[32];
-
-    int bad = 0;
     if (json_string(header, "format", format, sizeof(format)) != 0 ||
-        strcmp(format, "playosb-1") != 0)
-        bad = 1;
-    if (json_string(header, "version", version, sizeof(version)) != 0 ||
-        version[0] == '\0')
-        bad = 1;
-    if (json_u64(header, "payload_size", &payload_size) != 0)
-        bad = 1;
-    if (json_string(header, "payload_sha256", payload_sha256,
-                    sizeof(payload_sha256)) != 0 ||
-        strlen(payload_sha256) != 64)
-        bad = 1;
-    if (json_string(header, "sig_alg", sig_alg, sizeof(sig_alg)) != 0 ||
-        strcmp(sig_alg, "hmac-sha256-dev") != 0)
-        bad = 1;
-
-    if (bad) {
+        json_string(header, "version", version, sizeof(version)) != 0 ||
+        version[0] == '\0' ||
+        json_string(header, "sig_alg", sig_alg, sizeof(sig_alg)) != 0 ||
+        strcmp(sig_alg, "hmac-sha256-dev") != 0) {
         free(header);
         close(fd);
         return UPDATE_ERR_INVALID_BUNDLE;
     }
 
-    uint64_t payload_offset = 8 + (uint64_t)header_len;
-    uint64_t prefix_len = payload_offset + payload_size;
-    if (prefix_len + 4 > (uint64_t)st.st_size) {
+    uint64_t base = 8 + (uint64_t)header_len;
+    uint64_t total = 0;
+
+    if (strcmp(format, "playosb-1") == 0) {
+        uint64_t size = 0;
+        char sha[65];
+        if (json_u64(header, "payload_size", &size) != 0 ||
+            json_string(header, "payload_sha256", sha, sizeof(sha)) != 0 ||
+            strlen(sha) != 64 || size == 0) {
+            free(header);
+            close(fd);
+            return UPDATE_ERR_INVALID_BUNDLE;
+        }
+        out->payload_count = 1;
+        snprintf(out->payloads[0].kind, sizeof(out->payloads[0].kind),
+                 "rootfs");
+        out->payloads[0].size = size;
+        out->payloads[0].offset = base;
+        snprintf(out->payloads[0].sha256, sizeof(out->payloads[0].sha256),
+                 "%s", sha);
+        out->payload_size = size;
+        out->payload_offset = base;
+        snprintf(out->payload_sha256, sizeof(out->payload_sha256), "%s", sha);
+        total = size;
+    } else if (strcmp(format, "playosb-2") == 0) {
+        if (parse_payloads_v2(header, base, out, &total) != 0) {
+            free(header);
+            close(fd);
+            return UPDATE_ERR_INVALID_BUNDLE;
+        }
+    } else {
         free(header);
         close(fd);
         return UPDATE_ERR_INVALID_BUNDLE;
     }
 
+    if (total == 0 || base + total + 4 > (uint64_t)st.st_size) {
+        free(header);
+        close(fd);
+        return UPDATE_ERR_INVALID_BUNDLE;
+    }
+
+    uint64_t prefix_len = base + total;
     unsigned char slen[4];
     if (pread(fd, slen, 4, (off_t)prefix_len) != 4) {
         free(header);
@@ -243,11 +328,6 @@ int update_verify(const char *path, struct update_info *out)
     }
     sig_hex[sig_len] = '\0';
 
-    /* Recompute the payload SHA-256 and the HMAC over head + header +
-     * payload, streaming the payload once. */
-    sha256_ctx payload_ctx;
-    sha256_init(&payload_ctx);
-
     sha256_hmac_ctx hmac;
     sha256_hmac_init(&hmac, (const unsigned char *)PLAYOS_UPDATE_KEY,
                      strlen(PLAYOS_UPDATE_KEY));
@@ -255,44 +335,39 @@ int update_verify(const char *path, struct update_info *out)
     sha256_hmac_update(&hmac, (const unsigned char *)header, header_len);
 
     unsigned char buf[65536];
-    uint64_t remaining = payload_size;
-    off_t pos = (off_t)payload_offset;
-    int stream_ok = 1;
-    while (remaining > 0) {
-        size_t want = remaining < (uint64_t)sizeof(buf)
-                    ? (size_t)remaining : sizeof(buf);
-        ssize_t got = pread(fd, buf, want, pos);
-        if (got != (ssize_t)want) {
-            stream_ok = 0;
-            break;
+    for (int i = 0; i < out->payload_count; i++) {
+        sha256_ctx payload_ctx;
+        sha256_init(&payload_ctx);
+
+        uint64_t remaining = out->payloads[i].size;
+        off_t pos = (off_t)out->payloads[i].offset;
+        while (remaining > 0) {
+            size_t want = remaining < (uint64_t)sizeof(buf)
+                        ? (size_t)remaining : sizeof(buf);
+            ssize_t got = pread(fd, buf, want, pos);
+            if (got != (ssize_t)want) {
+                free(header);
+                close(fd);
+                return UPDATE_ERR_INVALID_BUNDLE;
+            }
+            sha256_update(&payload_ctx, buf, (size_t)got);
+            sha256_hmac_update(&hmac, buf, (size_t)got);
+            remaining -= (uint64_t)got;
+            pos += got;
         }
-        sha256_update(&payload_ctx, buf, (size_t)got);
-        sha256_hmac_update(&hmac, buf, (size_t)got);
-        remaining -= (uint64_t)got;
-        pos += got;
+
+        unsigned char digest[32], expected[32];
+        sha256_final(&payload_ctx, digest);
+        if (hex_decode(out->payloads[i].sha256, 64, expected, 32) != 0 ||
+            !const_time_eq(digest, expected, 32)) {
+            free(header);
+            close(fd);
+            return UPDATE_ERR_INVALID_BUNDLE;
+        }
     }
 
-    if (!stream_ok) {
-        free(header);
-        close(fd);
-        return UPDATE_ERR_INVALID_BUNDLE;
-    }
-
-    unsigned char payload_digest[32];
-    sha256_final(&payload_ctx, payload_digest);
-
-    unsigned char expected_digest[32];
-    if (hex_decode(payload_sha256, 64, expected_digest, 32) != 0 ||
-        !const_time_eq(payload_digest, expected_digest, 32)) {
-        free(header);
-        close(fd);
-        return UPDATE_ERR_INVALID_BUNDLE;
-    }
-
-    unsigned char sig[32];
+    unsigned char sig[32], expected_sig[32];
     sha256_hmac_final(&hmac, sig);
-
-    unsigned char expected_sig[32];
     if (hex_decode(sig_hex, PLAYOS_UPDATE_SIG_HEX_LEN, expected_sig, 32) != 0 ||
         !const_time_eq(sig, expected_sig, 32)) {
         free(header);
@@ -305,10 +380,6 @@ int update_verify(const char *path, struct update_info *out)
 
     snprintf(out->format, sizeof(out->format), "%s", format);
     snprintf(out->version, sizeof(out->version), "%s", version);
-    out->payload_size = payload_size;
-    out->payload_offset = payload_offset;
-    snprintf(out->payload_sha256, sizeof(out->payload_sha256), "%s",
-             payload_sha256);
     snprintf(out->sig_alg, sizeof(out->sig_alg), "%s", sig_alg);
     return UPDATE_OK;
 }
@@ -394,8 +465,173 @@ const char *update_reason_str(int rc)
     case UPDATE_ERR_UPDATE_IN_PROGRESS: return "update_in_progress";
     case UPDATE_ERR_GAME_RUNNING:       return "game_running";
     case UPDATE_ERR_INTERNAL:           return "internal_error";
+    case UPDATE_ERR_BOOT_AB_REQUIRES_V2: return "boot_ab_requires_v2";
     default:                            return "unknown";
     }
+}
+
+static int
+copy_path(const char *src, const char *dst)
+{
+    int in = open(src, O_RDONLY);
+    if (in < 0)
+        return -1;
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) {
+        close(in);
+        return -1;
+    }
+    unsigned char buf[65536];
+    int rc = 0;
+    ssize_t n;
+    while ((n = read(in, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out, buf + off, (size_t)(n - off));
+            if (w < 0) {
+                if (errno == EINTR)
+                    continue;
+                rc = -1;
+                break;
+            }
+            off += w;
+        }
+        if (rc != 0)
+            break;
+    }
+    if (n < 0)
+        rc = -1;
+    if (rc == 0 && fsync(out) != 0)
+        rc = -1;
+    close(in);
+    close(out);
+    return rc;
+}
+
+static int
+write_text_path(const char *path, const char *text)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return -1;
+    size_t len = strlen(text);
+    int rc = (write(fd, text, len) == (ssize_t)len && fsync(fd) == 0) ? 0 : -1;
+    close(fd);
+    return rc;
+}
+
+static int
+write_bundle_payload(const char *path, const struct update_payload *pl,
+                     const char *dest)
+{
+    int src = open(path, O_RDONLY);
+    if (src < 0)
+        return -1;
+
+    char tmp[PATH_MAX];
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", dest);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) {
+        close(src);
+        return -1;
+    }
+
+    int dst = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (dst < 0) {
+        close(src);
+        return -1;
+    }
+
+    unsigned char buf[65536];
+    uint64_t remaining = pl->size;
+    off_t pos = (off_t)pl->offset;
+    int rc = 0;
+    while (remaining > 0) {
+        size_t want = remaining < (uint64_t)sizeof(buf)
+                    ? (size_t)remaining : sizeof(buf);
+        ssize_t got = pread(src, buf, want, pos);
+        if (got != (ssize_t)want) {
+            rc = -1;
+            break;
+        }
+        ssize_t off = 0;
+        while (off < got) {
+            ssize_t w = write(dst, buf + off, (size_t)(got - off));
+            if (w < 0) {
+                if (errno == EINTR)
+                    continue;
+                rc = -1;
+                break;
+            }
+            off += w;
+        }
+        if (rc != 0)
+            break;
+        remaining -= (uint64_t)got;
+        pos += got;
+    }
+    if (rc == 0 && fsync(dst) != 0)
+        rc = -1;
+    close(dst);
+    close(src);
+    if (rc == 0 && rename(tmp, dest) != 0)
+        rc = -1;
+    if (rc != 0)
+        unlink(tmp);
+    return rc;
+}
+
+static const struct update_payload *
+find_payload(const struct update_info *info, const char *kind)
+{
+    for (int i = 0; i < info->payload_count; i++)
+        if (strcmp(info->payloads[i].kind, kind) == 0)
+            return &info->payloads[i];
+    return NULL;
+}
+
+/*
+ * Write the boot payload to the inactive slot and, on a legacy install,
+ * adopt the running BOOTX64.EFI as slot A and install the manager.
+ * Returns 0 / -1.
+ */
+static int
+write_boot_payload(const char *path, const struct update_info *info,
+                   char inactive)
+{
+    const struct update_payload *boot = find_payload(info, "boot");
+    if (!boot)
+        return -1;
+
+    (void)mkdir("/EFI/EFI", 0755);
+    (void)mkdir("/EFI/EFI/playos", 0755);
+
+    if (!playos_boot_ab_present("/EFI")) {
+        /* Migration: keep the currently booted kernel as the known-good A. */
+        if (access("/EFI/EFI/playos/boot-a.efi", F_OK) != 0 &&
+            copy_path("/EFI/EFI/BOOT/BOOTX64.EFI",
+                      "/EFI/EFI/playos/boot-a.efi") != 0) {
+            dprintf(STDERR_FILENO,
+                    "playos-init: update: cannot preserve BOOTX64.EFI\n");
+            return -1;
+        }
+        if (copy_path("/usr/lib/playos/bootx64.efi",
+                      "/EFI/EFI/BOOT/BOOTX64.EFI.tmp") != 0 ||
+            rename("/EFI/EFI/BOOT/BOOTX64.EFI.tmp",
+                   "/EFI/EFI/BOOT/BOOTX64.EFI") != 0) {
+            dprintf(STDERR_FILENO,
+                    "playos-init: update: cannot install boot manager\n");
+            return -1;
+        }
+        if (write_text_path("/EFI/playos/manager", "1\n") != 0)
+            return -1;
+    }
+
+    char dest[PATH_MAX];
+    int n = snprintf(dest, sizeof(dest), "/EFI/EFI/playos/boot-%c.efi",
+                     inactive);
+    if (n < 0 || (size_t)n >= sizeof(dest))
+        return -1;
+    return write_bundle_payload(path, boot, dest);
 }
 
 /*
@@ -421,6 +657,15 @@ int update_apply_at(const char *path, const char *boot_json_path)
         return rc;
     }
 
+    /* Sprint 46 / ADR-0016: once a boot manager is installed, a rootfs-only
+     * update would pair the new rootfs with a stale boot payload. */
+    if (info.payload_count == 1 && playos_boot_ab_present("/EFI")) {
+        dprintf(STDERR_FILENO,
+                "playos-init: update: boot-A/B install requires a v2 bundle\n");
+        s_update_in_progress = 0;
+        return UPDATE_ERR_BOOT_AB_REQUIRES_V2;
+    }
+
     struct boot_slot_state bs;
     (void)boot_slot_read(boot_json_path, &bs);
 
@@ -442,6 +687,14 @@ int update_apply_at(const char *path, const char *boot_json_path)
         return UPDATE_ERR_INTERNAL;
     }
 
+    if (info.payload_count >= 2 &&
+        write_boot_payload(path, &info, inactive) != 0) {
+        dprintf(STDERR_FILENO,
+                "playos-init: update: boot payload write failed\n");
+        s_update_in_progress = 0;
+        return UPDATE_ERR_INTERNAL;
+    }
+
     /* EFI-side system files are updated by the bundle tooling out of band;
      * this stub keeps the init-side write path explicit for future work. */
     dprintf(STDERR_FILENO, "playos-init: update: write_efi (stub)\n");
@@ -459,6 +712,18 @@ int update_apply_at(const char *path, const char *boot_json_path)
         dprintf(STDERR_FILENO, "playos-init: update: failed to write boot.json\n");
         s_update_in_progress = 0;
         return UPDATE_ERR_INTERNAL;
+    }
+
+    /* Selector is written last; attempts are reset first so a stale count
+     * cannot fail the new slot on its first boot (ADR-0016 §5). */
+    if (playos_boot_ab_present("/EFI")) {
+        (void)playos_boot_attempts_reset("/EFI");
+        if (playos_boot_selector_write("/EFI", inactive) != 0) {
+            dprintf(STDERR_FILENO,
+                    "playos-init: update: failed to write boot selector\n");
+            s_update_in_progress = 0;
+            return UPDATE_ERR_INTERNAL;
+        }
     }
 
     sync();
