@@ -71,6 +71,10 @@ int update_verify(const char *path, struct update_info *out);
  * Returns UPDATE_OK or a negative UPDATE_ERR_* code. A global in-progress
  * guard serializes concurrent applies.
  */
+int update_apply_at(const char *path, const char *boot_json_path);
+int update_apply_at_root(const char *path, const char *boot_json_path,
+                         const char *efi_root, const char *manager_src);
+
 int update_apply(const char *path);
 
 #endif /* PLAYOS_UPDATE_H */

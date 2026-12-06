@@ -399,6 +399,60 @@ int main(void)
     assert(rc == UPDATE_ERR_INVALID_BUNDLE);
     printf("PASS: update_verify rejects tampered boot payload\n");
 
+    /* 9c. v2 apply on a manager-mode ESP writes boot-b, selector, attempts. */
+    char esp[PATH_MAX], d[PATH_MAX], p2[PATH_MAX];
+    char v2_slot[PATH_MAX], v2_boot[PATH_MAX];
+    snprintf(esp, sizeof(esp), "%s/esp", dir);
+    assert(mkdir(esp, 0755) == 0);
+    snprintf(d, sizeof(d), "%s/EFI", esp); assert(mkdir(d, 0755) == 0);
+    snprintf(d, sizeof(d), "%s/EFI/BOOT", esp); assert(mkdir(d, 0755) == 0);
+    snprintf(d, sizeof(d), "%s/EFI/playos", esp); assert(mkdir(d, 0755) == 0);
+    snprintf(d, sizeof(d), "%s/playos", esp); assert(mkdir(d, 0755) == 0);
+
+    snprintf(p2, sizeof(p2), "%s/playos/manager", esp);
+    write_file(p2, (const unsigned char *)"1\n", 2);
+    snprintf(p2, sizeof(p2), "%s/EFI/playos/boot-a.efi", esp);
+    write_file(p2, (const unsigned char *)"A", 1);
+    snprintf(p2, sizeof(p2), "%s/playos/boot-slot", esp);
+    write_file(p2, (const unsigned char *)"a\n", 2);
+    snprintf(p2, sizeof(p2), "%s/playos/boot-attempts", esp);
+    write_file(p2, (const unsigned char *)"2\n", 2);
+
+    char mgr[PATH_MAX];
+    snprintf(mgr, sizeof(mgr), "%s/manager.efi", dir);
+    write_file(mgr, (const unsigned char *)"MGR", 3);
+
+    snprintf(v2_slot, sizeof(v2_slot), "%s/slot-b-v2.raw", dir);
+    write_file(v2_slot, (const unsigned char *)"OLD", 3);
+    snprintf(g_partition_device, sizeof(g_partition_device), "%s", v2_slot);
+
+    snprintf(v2_boot, sizeof(v2_boot), "%s/v2-apply-boot.json", dir);
+    make_default_state(&st);
+    assert(boot_slot_write(v2_boot, &st) == 0);
+    assert(update_verify(v2_path, &info) == UPDATE_OK);
+    rc = update_apply_at_root(v2_path, v2_boot, esp, mgr);
+    assert(rc == UPDATE_OK);
+
+    snprintf(p2, sizeof(p2), "%s/EFI/playos/boot-b.efi", esp);
+    unsigned char bootbuf[64] = {0};
+    read_file_into(p2, bootbuf, sizeof(boot_pl) - 1);
+    assert(memcmp(bootbuf, boot_pl, sizeof(boot_pl) - 1) == 0);
+    snprintf(p2, sizeof(p2), "%s/playos/boot-slot", esp);
+    read_file_into(p2, bootbuf, 1);
+    assert(bootbuf[0] == 'b');
+    snprintf(p2, sizeof(p2), "%s/playos/boot-attempts", esp);
+    read_file_into(p2, bootbuf, 2);
+    assert(bootbuf[0] == '0' && bootbuf[1] == '\n');
+    struct boot_slot_state updated;
+    assert(boot_slot_read(v2_boot, &updated) == 0);
+    assert(updated.active_slot == 'b');
+    printf("PASS: v2 apply writes boot-b, selector and resets attempts\n");
+
+    /* 9d. v1 rootfs-only is rejected once the manager exists. */
+    rc = update_apply_at_root(bundle_path, v2_boot, esp, mgr);
+    assert(rc == UPDATE_ERR_BOOT_AB_REQUIRES_V2);
+    printf("PASS: v1 rejected in boot-A/B mode\n");
+
     /* 10. update_apply_at writes the payload into the inactive slot and
      * flips boot.json to that slot (active a -> b). */
     char apply_boot[PATH_MAX];

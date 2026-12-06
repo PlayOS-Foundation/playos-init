@@ -596,41 +596,52 @@ find_payload(const struct update_info *info, const char *kind)
  */
 static int
 write_boot_payload(const char *path, const struct update_info *info,
-                   char inactive)
+                   char inactive, const char *efi_root,
+                   const char *manager_src)
 {
     const struct update_payload *boot = find_payload(info, "boot");
-    if (!boot)
+    if (!boot || !efi_root || !manager_src)
         return -1;
 
-    (void)mkdir("/EFI/EFI", 0755);
-    (void)mkdir("/EFI/EFI/playos", 0755);
+    char dir[PATH_MAX], boot_dir[PATH_MAX], a_path[PATH_MAX];
+    char old_efi[PATH_MAX], mgr_tmp[PATH_MAX], mgr_path[PATH_MAX];
+    char marker[PATH_MAX], dest[PATH_MAX];
+    if (snprintf(dir, sizeof(dir), "%s/EFI", efi_root) < 0 ||
+        snprintf(boot_dir, sizeof(boot_dir), "%s/EFI/playos", efi_root) < 0 ||
+        snprintf(a_path, sizeof(a_path), "%s/EFI/playos/boot-a.efi",
+                 efi_root) < 0 ||
+        snprintf(old_efi, sizeof(old_efi), "%s/EFI/BOOT/BOOTX64.EFI",
+                 efi_root) < 0 ||
+        snprintf(mgr_tmp, sizeof(mgr_tmp), "%s/EFI/BOOT/BOOTX64.EFI.tmp",
+                 efi_root) < 0 ||
+        snprintf(mgr_path, sizeof(mgr_path), "%s/EFI/BOOT/BOOTX64.EFI",
+                 efi_root) < 0 ||
+        snprintf(marker, sizeof(marker), "%s/playos/manager", efi_root) < 0 ||
+        snprintf(dest, sizeof(dest), "%s/EFI/playos/boot-%c.efi",
+                 efi_root, inactive) < 0)
+        return -1;
 
-    if (!playos_boot_ab_present("/EFI")) {
+    (void)mkdir(dir, 0755);
+    (void)mkdir(boot_dir, 0755);
+
+    if (!playos_boot_ab_present(efi_root)) {
         /* Migration: keep the currently booted kernel as the known-good A. */
-        if (access("/EFI/EFI/playos/boot-a.efi", F_OK) != 0 &&
-            copy_path("/EFI/EFI/BOOT/BOOTX64.EFI",
-                      "/EFI/EFI/playos/boot-a.efi") != 0) {
+        if (access(a_path, F_OK) != 0 &&
+            copy_path(old_efi, a_path) != 0) {
             dprintf(STDERR_FILENO,
                     "playos-init: update: cannot preserve BOOTX64.EFI\n");
             return -1;
         }
-        if (copy_path("/usr/lib/playos/bootx64.efi",
-                      "/EFI/EFI/BOOT/BOOTX64.EFI.tmp") != 0 ||
-            rename("/EFI/EFI/BOOT/BOOTX64.EFI.tmp",
-                   "/EFI/EFI/BOOT/BOOTX64.EFI") != 0) {
+        if (copy_path(manager_src, mgr_tmp) != 0 ||
+            rename(mgr_tmp, mgr_path) != 0) {
             dprintf(STDERR_FILENO,
                     "playos-init: update: cannot install boot manager\n");
             return -1;
         }
-        if (write_text_path("/EFI/playos/manager", "1\n") != 0)
+        if (write_text_path(marker, "1\n") != 0)
             return -1;
     }
 
-    char dest[PATH_MAX];
-    int n = snprintf(dest, sizeof(dest), "/EFI/EFI/playos/boot-%c.efi",
-                     inactive);
-    if (n < 0 || (size_t)n >= sizeof(dest))
-        return -1;
     return write_bundle_payload(path, boot, dest);
 }
 
@@ -639,9 +650,10 @@ write_boot_payload(const char *path, const struct update_info *info,
  * accounting at a temp file instead of the real /EFI/playos/boot.json; the
  * production entry point below always uses the real path.
  */
-int update_apply_at(const char *path, const char *boot_json_path)
+int update_apply_at_root(const char *path, const char *boot_json_path,
+                         const char *efi_root, const char *manager_src)
 {
-    if (!path || !boot_json_path)
+    if (!path || !boot_json_path || !efi_root || !manager_src)
         return UPDATE_ERR_INTERNAL;
 
     if (s_update_in_progress)
@@ -659,7 +671,7 @@ int update_apply_at(const char *path, const char *boot_json_path)
 
     /* Sprint 46 / ADR-0016: once a boot manager is installed, a rootfs-only
      * update would pair the new rootfs with a stale boot payload. */
-    if (info.payload_count == 1 && playos_boot_ab_present("/EFI")) {
+    if (info.payload_count == 1 && playos_boot_ab_present(efi_root)) {
         dprintf(STDERR_FILENO,
                 "playos-init: update: boot-A/B install requires a v2 bundle\n");
         s_update_in_progress = 0;
@@ -688,7 +700,7 @@ int update_apply_at(const char *path, const char *boot_json_path)
     }
 
     if (info.payload_count >= 2 &&
-        write_boot_payload(path, &info, inactive) != 0) {
+        write_boot_payload(path, &info, inactive, efi_root, manager_src) != 0) {
         dprintf(STDERR_FILENO,
                 "playos-init: update: boot payload write failed\n");
         s_update_in_progress = 0;
@@ -716,9 +728,9 @@ int update_apply_at(const char *path, const char *boot_json_path)
 
     /* Selector is written last; attempts are reset first so a stale count
      * cannot fail the new slot on its first boot (ADR-0016 §5). */
-    if (playos_boot_ab_present("/EFI")) {
-        (void)playos_boot_attempts_reset("/EFI");
-        if (playos_boot_selector_write("/EFI", inactive) != 0) {
+    if (playos_boot_ab_present(efi_root)) {
+        (void)playos_boot_attempts_reset(efi_root);
+        if (playos_boot_selector_write(efi_root, inactive) != 0) {
             dprintf(STDERR_FILENO,
                     "playos-init: update: failed to write boot selector\n");
             s_update_in_progress = 0;
@@ -729,6 +741,12 @@ int update_apply_at(const char *path, const char *boot_json_path)
     sync();
     s_update_in_progress = 0;
     return UPDATE_OK;
+}
+
+int update_apply_at(const char *path, const char *boot_json_path)
+{
+    return update_apply_at_root(path, boot_json_path, "/EFI",
+                                "/usr/lib/playos/bootx64.efi");
 }
 
 int update_apply(const char *path)
