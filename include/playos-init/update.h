@@ -23,6 +23,12 @@
 #define PLAYOS_UPDATE_KEY         "playos-dev-update-key-not-for-production"
 #define PLAYOS_UPDATE_SIG_HEX_LEN 64
 
+/* v3 (Sprint 23.1): a raw Ed25519 signature over the header bytes, plus two
+ * payloads whose SHA-256s the signed header commits to. */
+#define PLAYOS_UPDATE_SIG_RAW_LEN 64
+#define PLAYOS_UPDATE_FORMAT_V3   "playosb-3"
+#define PLAYOS_UPDATE_SIG_ALG_V3  "ed25519"
+
 enum {
     UPDATE_OK                     = 0,
     UPDATE_ERR_NOT_FOUND          = -1,
@@ -54,6 +60,15 @@ struct update_info {
 
 /* Human-readable reason string for an update_* return code. */
 const char *update_reason_str(int rc);
+
+/*
+ * Same as update_verify(), but with the v3 Ed25519 public key supplied by the
+ * caller. Host tests use it to sign bundles with a throwaway key instead of the
+ * development key that is compiled into update_key.h. Production callers use
+ * update_verify().
+ */
+int update_verify_with_pk(const char *path, struct update_info *out,
+                          const unsigned char pk[32]);
 
 /*
  * Parse and cryptographically verify a .playosb bundle at `path`.

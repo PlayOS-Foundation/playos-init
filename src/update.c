@@ -18,6 +18,8 @@
 #include <sys/types.h>
 
 #include "playos-init/update.h"
+#include "playos-init/update_key.h"
+#include "playos-init/security.h"
 #include "playos-init/sha256.h"
 #include "playos-init/boot_slot.h"
 #include "playos-init/mount.h"
@@ -201,9 +203,93 @@ parse_payloads_v2(const char *header, uint64_t base, struct update_info *out,
     return 0;
 }
 
+/* Hash one payload from the bundle and compare it with the header's hex digest.
+ * `hmac`, when non-NULL, is fed the same bytes (the v1/v2 whole-file HMAC). */
+static int
+stream_payload_hash(int fd, const struct update_payload *pl,
+                    sha256_hmac_ctx *hmac)
+{
+    unsigned char buf[65536];
+    sha256_ctx ctx;
+    uint64_t remaining = pl->size;
+    off_t pos = (off_t)pl->offset;
+
+    sha256_init(&ctx);
+    while (remaining > 0) {
+        size_t want = remaining < (uint64_t)sizeof(buf)
+                    ? (size_t)remaining : sizeof(buf);
+        ssize_t got = pread(fd, buf, want, pos);
+        if (got != (ssize_t)want)
+            return -1;
+        sha256_update(&ctx, buf, (size_t)got);
+        if (hmac)
+            sha256_hmac_update(hmac, buf, (size_t)got);
+        remaining -= (uint64_t)got;
+        pos += got;
+    }
+
+    {
+        unsigned char digest[32], expected[32];
+
+        sha256_final(&ctx, digest);
+        if (hex_decode(pl->sha256, 64, expected, 32) != 0 ||
+            !const_time_eq(digest, expected, 32))
+            return -1;
+    }
+    return 0;
+}
+
+/* v3: signature over the header bytes, then the payload hashes the header
+ * commits to. The signature is checked before any payload is read, and the
+ * exact file length is required so truncation and trailing junk both fail. */
+static int
+verify_v3(int fd, const char *header, uint32_t header_len,
+          const struct stat *st, uint64_t base, struct update_info *out,
+          const unsigned char pk[32])
+{
+    unsigned char sig_len_bytes[4];
+    unsigned char sig[PLAYOS_UPDATE_SIG_RAW_LEN];
+    uint64_t total = 0;
+
+    if (parse_payloads_v2(header, base, out, &total) != 0)
+        return UPDATE_ERR_INVALID_BUNDLE;
+    if (total == 0)
+        return UPDATE_ERR_INVALID_BUNDLE;
+
+    /* 8 magic+len, header, payloads, 4 sig_len, 64 signature */
+    if ((uint64_t)st->st_size != 8 + (uint64_t)header_len + total + 4 +
+                                     PLAYOS_UPDATE_SIG_RAW_LEN)
+        return UPDATE_ERR_INVALID_BUNDLE;
+
+    uint64_t prefix_len = base + total;
+    if (pread(fd, sig_len_bytes, 4, (off_t)prefix_len) != 4)
+        return UPDATE_ERR_INVALID_BUNDLE;
+    if (le32_dec(sig_len_bytes) != PLAYOS_UPDATE_SIG_RAW_LEN)
+        return UPDATE_ERR_INVALID_BUNDLE;
+    if (pread(fd, sig, PLAYOS_UPDATE_SIG_RAW_LEN,
+              (off_t)(prefix_len + 4)) != (ssize_t)PLAYOS_UPDATE_SIG_RAW_LEN)
+        return UPDATE_ERR_INVALID_BUNDLE;
+
+    if (playos_ed25519_verify(sig, (const unsigned char *)header, header_len,
+                              pk) != 0)
+        return UPDATE_ERR_SIGNATURE_INVALID;
+
+    for (int i = 0; i < out->payload_count; i++)
+        if (stream_payload_hash(fd, &out->payloads[i], NULL) != 0)
+            return UPDATE_ERR_INVALID_BUNDLE;
+
+    return UPDATE_OK;
+}
+
 int update_verify(const char *path, struct update_info *out)
 {
-    if (!path || !out)
+    return update_verify_with_pk(path, out, PLAYOS_UPDATE_PUBLIC_KEY);
+}
+
+int update_verify_with_pk(const char *path, struct update_info *out,
+                          const unsigned char pk[32])
+{
+    if (!path || !out || !pk)
         return UPDATE_ERR_INTERNAL;
 
     memset(out, 0, sizeof(*out));
@@ -256,8 +342,7 @@ int update_verify(const char *path, struct update_info *out)
     if (json_string(header, "format", format, sizeof(format)) != 0 ||
         json_string(header, "version", version, sizeof(version)) != 0 ||
         version[0] == '\0' ||
-        json_string(header, "sig_alg", sig_alg, sizeof(sig_alg)) != 0 ||
-        strcmp(sig_alg, "hmac-sha256-dev") != 0) {
+        json_string(header, "sig_alg", sig_alg, sizeof(sig_alg)) != 0) {
         free(header);
         close(fd);
         return UPDATE_ERR_INVALID_BUNDLE;
@@ -265,6 +350,34 @@ int update_verify(const char *path, struct update_info *out)
 
     uint64_t base = 8 + (uint64_t)header_len;
     uint64_t total = 0;
+
+    /* v3: Ed25519 over the header, then the payload hashes it commits to. */
+    if (strcmp(format, PLAYOS_UPDATE_FORMAT_V3) == 0) {
+        int rc;
+
+        if (strcmp(sig_alg, PLAYOS_UPDATE_SIG_ALG_V3) != 0) {
+            free(header);
+            close(fd);
+            return UPDATE_ERR_INVALID_BUNDLE;
+        }
+
+        rc = verify_v3(fd, header, header_len, &st, base, out, pk);
+        free(header);
+        close(fd);
+        if (rc != UPDATE_OK)
+            return rc;
+
+        snprintf(out->format, sizeof(out->format), "%s", format);
+        snprintf(out->version, sizeof(out->version), "%s", version);
+        snprintf(out->sig_alg, sizeof(out->sig_alg), "%s", sig_alg);
+        return UPDATE_OK;
+    }
+
+    if (strcmp(sig_alg, "hmac-sha256-dev") != 0) {
+        free(header);
+        close(fd);
+        return UPDATE_ERR_INVALID_BUNDLE;
+    }
 
     if (strcmp(format, "playosb-1") == 0) {
         uint64_t size = 0;
@@ -334,32 +447,8 @@ int update_verify(const char *path, struct update_info *out)
     sha256_hmac_update(&hmac, head, 8);
     sha256_hmac_update(&hmac, (const unsigned char *)header, header_len);
 
-    unsigned char buf[65536];
     for (int i = 0; i < out->payload_count; i++) {
-        sha256_ctx payload_ctx;
-        sha256_init(&payload_ctx);
-
-        uint64_t remaining = out->payloads[i].size;
-        off_t pos = (off_t)out->payloads[i].offset;
-        while (remaining > 0) {
-            size_t want = remaining < (uint64_t)sizeof(buf)
-                        ? (size_t)remaining : sizeof(buf);
-            ssize_t got = pread(fd, buf, want, pos);
-            if (got != (ssize_t)want) {
-                free(header);
-                close(fd);
-                return UPDATE_ERR_INVALID_BUNDLE;
-            }
-            sha256_update(&payload_ctx, buf, (size_t)got);
-            sha256_hmac_update(&hmac, buf, (size_t)got);
-            remaining -= (uint64_t)got;
-            pos += got;
-        }
-
-        unsigned char digest[32], expected[32];
-        sha256_final(&payload_ctx, digest);
-        if (hex_decode(out->payloads[i].sha256, 64, expected, 32) != 0 ||
-            !const_time_eq(digest, expected, 32)) {
+        if (stream_payload_hash(fd, &out->payloads[i], &hmac) != 0) {
             free(header);
             close(fd);
             return UPDATE_ERR_INVALID_BUNDLE;

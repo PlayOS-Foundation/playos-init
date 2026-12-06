@@ -186,10 +186,26 @@ if(BUILD_TESTS)
         src/update.c
         src/sha256.c
         src/logging.c
+        # v3 verification (S23.1) is Ed25519 over the header
+        src/security/ed25519.c
+        src/security/sha512.c
     )
     target_include_directories(test_boot_slot PRIVATE include)
     target_compile_options(test_boot_slot PRIVATE -Wall -Wextra)
     add_test(NAME boot_slot COMMAND test_boot_slot)
+
+    # S23.1: playosb-3 verification (signature over the header, payload hashes)
+    add_executable(test_update_v3
+        tests/host/test_update_v3.c
+        src/update.c
+        src/boot_slot.c
+        src/sha256.c
+        src/security/ed25519.c
+        src/security/sha512.c
+    )
+    target_include_directories(test_update_v3 PRIVATE include)
+    target_compile_options(test_update_v3 PRIVATE -Wall -Wextra)
+    add_test(NAME update_v3 COMMAND test_update_v3)
 
     # Sprint 12 security tests (seccomp/Landlock run in forked children).
     add_executable(test_security
