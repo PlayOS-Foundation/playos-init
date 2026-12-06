@@ -283,19 +283,28 @@ playos_time_status_fields(struct playos_init_state *s, char *buf, size_t sz)
     const char *reason = playos_time_reason_name(s->time.last_reason);
     int n;
 
+    /* "pending" tells the caller a round is in flight: arming is instant, the
+     * exchange is not, and PID 1 must not block waiting for it. The shell and
+     * the CLI poll until this clears. */
+    int pending = (s->time.armed && s->time.phase != PLAYOS_TIME_PHASE_OFF);
+
     if (s->time.last_reason == PLAYOS_TIME_REASON_NONE ||
         s->time.synced) {
         n = snprintf(buf, sz,
-                     "\"v\":1,\"synced\":%s,\"source\":\"%s\",\"at\":%lld,"
-                     "\"offset_ms\":%lld,\"last_sync\":%lld,\"reason\":null",
+                     "\"v\":1,\"synced\":%s,\"pending\":%s,\"source\":\"%s\","
+                     "\"at\":%lld,\"offset_ms\":%lld,\"last_sync\":%lld,"
+                     "\"reason\":null",
                      s->time.synced ? "true" : "false",
+                     pending ? "true" : "false",
                      playos_time_source_name(s->time.source),
                      (long long)time(NULL), s->time.offset_ms,
                      (long long)s->time.last_sync);
     } else {
         n = snprintf(buf, sz,
-                     "\"v\":1,\"synced\":false,\"source\":\"%s\",\"at\":%lld,"
-                     "\"offset_ms\":%lld,\"last_sync\":%lld,\"reason\":\"%s\"",
+                     "\"v\":1,\"synced\":false,\"pending\":%s,\"source\":\"%s\","
+                     "\"at\":%lld,\"offset_ms\":%lld,\"last_sync\":%lld,"
+                     "\"reason\":\"%s\"",
+                     pending ? "true" : "false",
                      playos_time_source_name(s->time.source),
                      (long long)time(NULL), s->time.offset_ms,
                      (long long)s->time.last_sync, reason);
