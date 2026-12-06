@@ -287,7 +287,7 @@ playos_time_status_fields(struct playos_init_state *s, char *buf, size_t sz)
         s->time.synced) {
         n = snprintf(buf, sz,
                      "\"v\":1,\"synced\":%s,\"source\":\"%s\",\"at\":%lld,"
-                     "\"offset_ms\":%d,\"last_sync\":%lld,\"reason\":null",
+                     "\"offset_ms\":%lld,\"last_sync\":%lld,\"reason\":null",
                      s->time.synced ? "true" : "false",
                      playos_time_source_name(s->time.source),
                      (long long)time(NULL), s->time.offset_ms,
@@ -295,7 +295,7 @@ playos_time_status_fields(struct playos_init_state *s, char *buf, size_t sz)
     } else {
         n = snprintf(buf, sz,
                      "\"v\":1,\"synced\":false,\"source\":\"%s\",\"at\":%lld,"
-                     "\"offset_ms\":%d,\"last_sync\":%lld,\"reason\":\"%s\"",
+                     "\"offset_ms\":%lld,\"last_sync\":%lld,\"reason\":\"%s\"",
                      playos_time_source_name(s->time.source),
                      (long long)time(NULL), s->time.offset_ms,
                      (long long)s->time.last_sync, reason);
@@ -320,8 +320,10 @@ status_write(struct playos_init_state *s)
     if (len < 0 || (size_t)len >= sizeof(body))
         return;
 
-    /* Boot seeding runs before the IPC server creates /run/playos. */
+    /* Boot seeding runs before the IPC server creates /run/playos, and the
+     * status lives one level deeper — both directories are ours to make. */
     mkdir("/run/playos", 0755);
+    mkdir("/run/playos/time", 0755);
     snprintf(path, sizeof(path), "%s.tmp", PLAYOS_TIME_STATUS_PATH);
     fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0)
@@ -557,7 +559,7 @@ apply_offset(struct playos_init_state *s, int64_t offset_us, int64_t now_us)
     s->time.source = PLAYOS_TIME_SRC_NTP;
     s->time.synced = 1;
     s->time.last_reason = PLAYOS_TIME_REASON_NONE;
-    s->time.offset_ms = (int)(offset_us / 1000);
+    s->time.offset_ms = offset_us / 1000;
     s->time.last_sync = (time_t)(new_us / 1000000LL);
 
     playos_log_write(s, "time", "synced with %s: offset %lld ms",
@@ -724,23 +726,28 @@ int
 playos_time_boot_init(struct playos_init_state *s)
 {
     time_t now = time(NULL);
+    time_t floor_t = 0;
+    int have_floor;
 
     s->time.fd = -1;
     s->time.server_count = 0;
+    have_floor = (floor_read(&floor_t) == 0);
 
-    if (playos_time_plausible(now)) {
-        s->time.source = PLAYOS_TIME_SRC_FIRMWARE;
-        playos_log_write(s, "time", "firmware clock plausible (%lld)",
-                         (long long)now);
-    } else {
-        time_t floor_t = 0;
-
-        if (floor_read(&floor_t) == 0) {
+    /* The firmware clock passing the plausibility bar does not make it right:
+     * a dead CMOS routinely reports a past year that still clears 2024. The
+     * floor file is our own record of a time we once synced, so when it is
+     * *ahead* of the firmware clock it is strictly better information — time
+     * only moves forward, and a firmware clock behind a synced one is wrong.
+     * When the floor is behind, the device was simply off for a long time and
+     * the firmware clock is the better starting point. */
+    if (!playos_time_plausible(now) ||
+        (have_floor && floor_t > now + 5)) {
+        if (have_floor) {
             set_realtime_us((int64_t)floor_t * 1000000LL);
             s->time.source = PLAYOS_TIME_SRC_FLOOR;
             playos_log_write(s, "time",
-                             "firmware clock implausible; restored floor %lld",
-                             (long long)floor_t);
+                             "using floor %lld over firmware %lld",
+                             (long long)floor_t, (long long)now);
         } else {
             s->time.source = PLAYOS_TIME_SRC_NONE;
             s->time.synced = 0;
@@ -748,6 +755,10 @@ playos_time_boot_init(struct playos_init_state *s)
                              "WARN: clock implausible (%lld) and no floor file",
                              (long long)now);
         }
+    } else {
+        s->time.source = PLAYOS_TIME_SRC_FIRMWARE;
+        playos_log_write(s, "time", "firmware clock plausible (%lld)",
+                         (long long)now);
     }
 
     status_write(s);

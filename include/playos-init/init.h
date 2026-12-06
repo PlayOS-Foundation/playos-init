@@ -135,7 +135,7 @@ struct playos_time_state {
     int      source;          /* enum playos_time_source */
     int      synced;          /* last exchange accepted */
     int      last_reason;     /* enum playos_time_reason */
-    int      offset_ms;       /* last applied offset */
+    long long offset_ms;      /* last applied offset (can exceed 2^31) */
     time_t   last_sync;       /* 0 = never */
     long long deadline_ms;    /* monotonic deadline for the current phase */
     uint8_t  tx[48];          /* last request, for the origin check */
