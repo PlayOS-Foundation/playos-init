@@ -34,6 +34,7 @@
 #include "playos-init/thermal.h"
 #include "playos-init/recovery.h"
 #include "playos-init/time_sync.h"
+#include "playos-init/update_client.h"
 
 /* ── Global state ────────────────────────────────────────────────── */
 
@@ -681,6 +682,7 @@ int main(void)
         if (playos_wait_for_ipc(s))
             playos_time_poll_fd(s);
         playos_time_tick(s);
+        playos_update_tick(s);
     }
 
     /* Unreachable — PID 1 never returns */

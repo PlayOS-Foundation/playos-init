@@ -34,6 +34,8 @@ set(PLAYOS_INIT_SOURCES
     src/boot_slot.c
     src/boot_media.c
     src/update.c
+    src/update_client.c
+    src/version.c
     src/time_sync.c
     # Sprint 12 security sandbox
     src/security/sandbox.c
@@ -206,6 +208,15 @@ if(BUILD_TESTS)
     target_include_directories(test_update_v3 PRIVATE include)
     target_compile_options(test_update_v3 PRIVATE -Wall -Wextra)
     add_test(NAME update_v3 COMMAND test_update_v3)
+
+    # S23.3: version ordering used by the update policy
+    add_executable(test_version
+        tests/host/test_version.c
+        src/version.c
+    )
+    target_include_directories(test_version PRIVATE include)
+    target_compile_options(test_version PRIVATE -Wall -Wextra)
+    add_test(NAME version COMMAND test_version)
 
     # Sprint 12 security tests (seccomp/Landlock run in forked children).
     add_executable(test_security

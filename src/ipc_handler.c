@@ -30,6 +30,7 @@
 #include "playos-init/thermal.h"
 #include "playos-init/boot_slot.h"
 #include "playos-init/update.h"
+#include "playos-init/update_client.h"
 #include "playos-init/time_sync.h"
 #include "playos-init/ipc_handler.h"
 
@@ -1025,6 +1026,38 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         return 0;
     }
 
+    /* ── Update fetch (Sprint 23.3) ───────────────────────────── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_CHECK_FOR_UPDATE) == 0) {
+        char url[512] = {0};
+
+        (void)json_string_field(msg.json_raw, "url", url, sizeof(url));
+        (void)playos_update_check_start(s, url);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_START_DOWNLOAD) == 0) {
+        char url[512] = {0};
+        char sha[128] = {0};
+        char version[64] = {0};
+        long long size = 0;
+
+        (void)json_string_field(msg.json_raw, "url", url, sizeof(url));
+        (void)json_string_field(msg.json_raw, "sha256", sha, sizeof(sha));
+        (void)json_string_field(msg.json_raw, "version", version,
+                                sizeof(version));
+        (void)json_ll_field(msg.json_raw, "size", &size);
+        (void)playos_update_download_start(s, url, sha, size, version);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    /* Helper → init reports (trusted side only; the helper is root). */
+    if (playos_update_handle_message(s, &msg)) {
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
     /* ── ApplyUpdate (Sprint 11) ─────────────────────────────── */
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_APPLY_UPDATE) == 0) {
         char path[512] = {0};
@@ -1106,7 +1139,7 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         }
 
         playos_ipc_emit_to_shell(s, PLAYOS_IPC_TYPE_UPDATE_PROGRESS,
-                                 "\"stage\":\"verify\"");
+                                 "\"step\":\"verify\"");
 
         int rc = update_apply(path);
         if (rc == UPDATE_OK) {

@@ -143,6 +143,33 @@ struct playos_time_state {
     int      server_count;
 };
 
+/* ── Internet update client (Sprint 23.3) ─────────────────────────────
+ *
+ * One fetch at a time: a second Check or Download while one is in flight is
+ * refused with `busy`. The helper pid is reaped by the supervisor's waitpid
+ * loop through playos_update_child_exited(). */
+enum playos_update_phase {
+    PLAYOS_UPDATE_IDLE = 0,
+    PLAYOS_UPDATE_CHECKING,
+    PLAYOS_UPDATE_DOWNLOADING
+};
+
+struct playos_update_state {
+    int       phase;            /* enum playos_update_phase */
+    pid_t     pid;              /* helper, 0 when none */
+    int       exited;           /* helper reaped; awaiting a late message */
+    long long request_id;
+    long long deadline_ms;      /* monotonic; the helper is killed past this */
+    char      url[512];
+    char      manifest[256];    /* .part paths while fetching */
+    char      sig[288];         /* manifest path + ".sig" */
+    char      part[288];        /* dest path + ".part" */
+    char      dest[256];
+    long long size;
+    char      sha256[65];
+    char      version[64];
+};
+
 struct playos_init_state {
     /* Boot */
     enum playos_boot_stage boot_stage;
@@ -233,6 +260,9 @@ struct playos_init_state {
 
     /* System time (Sprint 47) */
     struct playos_time_state time;
+
+    /* Internet updates (Sprint 23.3) */
+    struct playos_update_state update;
 };
 
 /* ── Global state accessor ───────────────────────────────────────── */

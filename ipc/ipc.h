@@ -87,9 +87,22 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_APPLY_UPDATE       "ApplyUpdate"
 #define PLAYOS_IPC_TYPE_APPLY_UPDATE_ACK   "ApplyUpdateAck"
 #define PLAYOS_IPC_TYPE_APPLY_UPDATE_ERROR "ApplyUpdateError"
+#define PLAYOS_IPC_TYPE_CHECK_FOR_UPDATE   "CheckForUpdate"
+#define PLAYOS_IPC_TYPE_START_DOWNLOAD     "StartDownload"
 /* init → shell (async events) */
 #define PLAYOS_IPC_TYPE_UPDATE_PROGRESS    "UpdateProgress"
+#define PLAYOS_IPC_TYPE_UPDATE_CHECK_RESULT "UpdateCheckResult"
+#define PLAYOS_IPC_TYPE_DOWNLOAD_COMPLETE   "DownloadComplete"
 #define PLAYOS_IPC_TYPE_UPDATE_COMPLETE    "UpdateComplete"
+
+/* ── Update fetch helper (Sprint 23.3) ──────────────────────────────────
+ * /usr/bin/playos-update-fetch reports here over control.sock, exactly like
+ * playos-install-worker: init owns policy and relays to the shell. These are
+ * internal to the trusted side and never sent to a client. */
+#define PLAYOS_IPC_TYPE_UPDATE_FETCH_FETCHED   "UpdateFetchFetched"
+#define PLAYOS_IPC_TYPE_UPDATE_FETCH_PROGRESS  "UpdateFetchProgress"
+#define PLAYOS_IPC_TYPE_UPDATE_FETCH_COMPLETE  "UpdateFetchComplete"
+#define PLAYOS_IPC_TYPE_UPDATE_FETCH_ERROR     "UpdateFetchError"
 
 /* ── Install progress (Sprint 14.5-T2) ──────────────────────────────────
  * PrepareInstall asks init to validate the target and release its mounts

@@ -376,8 +376,8 @@ status_write(struct playos_init_state *s)
 /* A default route with the gateway flag, on anything but loopback. Reading
  * /proc/net/route is the only network check init can make synchronously;
  * playos-net answers asynchronously to whoever asked. */
-static int
-default_route(void)
+int
+playos_time_has_default_route(void)
 {
     FILE *f = fopen("/proc/net/route", "r");
     char line[256];
@@ -673,7 +673,7 @@ playos_time_tick(struct playos_init_state *s)
     case PLAYOS_TIME_PHASE_WAIT_NET:
         if (s->time.deadline_ms != 0 && now < s->time.deadline_ms)
             return;
-        if (!default_route()) {
+        if (!playos_time_has_default_route()) {
             if (s->time.last_reason != PLAYOS_TIME_REASON_NO_NETWORK)
                 playos_log_write(s, "time", "no default route yet; waiting");
             s->time.last_reason = PLAYOS_TIME_REASON_NO_NETWORK;

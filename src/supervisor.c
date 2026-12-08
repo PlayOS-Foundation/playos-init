@@ -24,6 +24,7 @@
 #include "playos-init/shutdown.h"
 #include "playos-init/mount.h"
 #include "playos-init/ipc_handler.h"
+#include "playos-init/update_client.h"
 #include "playos-init/security.h"
 #include "ipc.h"
 
@@ -400,6 +401,9 @@ void playos_supervisor_reap_children(struct playos_init_state *s)
     int wstatus;
 
     while ((pid = waitpid(-1, &wstatus, WNOHANG)) > 0) {
+        if (playos_update_child_exited(s, pid, wstatus))
+            continue;
+
         if (pid == s->compositor_pid) {
             /* Compositor exited */
             int exit_code = -1;
