@@ -644,6 +644,9 @@ handle_progress(struct playos_init_state *s, const char *json)
     char step[32] = "download";
     long long percent = 0;
 
+    if (s->update.phase != PLAYOS_UPDATE_DOWNLOADING)
+        return;
+
     (void)json_str(json, "step", step, sizeof(step));
     if (json_ll(json, "percent", &percent) != 0)
         return;
