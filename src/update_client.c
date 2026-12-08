@@ -655,12 +655,22 @@ handle_progress(struct playos_init_state *s, const char *json)
 }
 
 static void
-handle_complete(struct playos_init_state *s)
+handle_complete(struct playos_init_state *s, const char *json)
 {
+    long long size = -1;
     char got[65];
 
     if (s->update.phase != PLAYOS_UPDATE_DOWNLOADING)
         return;
+
+    /* The helper enforces this too; check again before hashing 140 MB. */
+    (void)json_ll(json, "size", &size);
+    if (size != s->update.size) {
+        remove_partials(s);
+        emit_error(s, "verify", "download_failed");
+        finish_request(s);
+        return;
+    }
 
     if (sha256_file(s->update.part, got) != 0 ||
         strcmp(got, s->update.sha256) != 0) {
@@ -731,7 +741,7 @@ playos_update_handle_message(struct playos_init_state *s,
     else if (strcmp(type, PLAYOS_IPC_TYPE_UPDATE_FETCH_PROGRESS) == 0)
         handle_progress(s, msg->json_raw);
     else if (strcmp(type, PLAYOS_IPC_TYPE_UPDATE_FETCH_COMPLETE) == 0)
-        handle_complete(s);
+        handle_complete(s, msg->json_raw);
     else
         handle_fetch_error(s, msg->json_raw);
     return 1;
