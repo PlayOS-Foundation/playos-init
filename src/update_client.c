@@ -297,11 +297,12 @@ remove_partials(struct playos_init_state *s)
         unlink(s->update.manifest);
     if (s->update.sig[0])
         unlink(s->update.sig);
-    if (s->update.part[0])
+    /* A resume partial belongs to a download; a failed check must keep it. */
+    if (s->update.phase == PLAYOS_UPDATE_DOWNLOADING && s->update.part[0])
         unlink(s->update.part);
 }
 
-/* Keep exactly the requested bundle: anything else with .playosb goes. */
+/* Keep the requested bundle and its resumable .part; drop other versions. */
 static void
 prune_staged(const char *keep)
 {
@@ -312,13 +313,19 @@ prune_staged(const char *keep)
         return;
     while ((e = readdir(d)) != NULL) {
         char path[512];
+        int is_keep;
+        int is_keep_part;
 
         if (e->d_name[0] == '.')
             continue;
         if (!strstr(e->d_name, ".playosb"))
             continue;
         snprintf(path, sizeof(path), "%s/%s", UPDATE_DIR, e->d_name);
-        if (!keep || strcmp(path, keep) != 0)
+        is_keep = keep && strcmp(path, keep) == 0;
+        is_keep_part = keep &&
+            strncmp(path, keep, strlen(keep)) == 0 &&
+            strcmp(path + strlen(keep), ".part") == 0;
+        if (!is_keep && !is_keep_part)
             unlink(path);
     }
     closedir(d);
@@ -448,9 +455,9 @@ playos_update_download_start(struct playos_init_state *s, const char *url,
                              const char *version)
 {
     const char *reason = NULL;
-    const char *u;
-    const char *sha;
-    const char *ver;
+    char ubuf[512];
+    char sbuf[65];
+    char vbuf[64];
     long long sz;
     long long freeb = 0;
     char idbuf[32];
@@ -461,13 +468,24 @@ playos_update_download_start(struct playos_init_state *s, const char *url,
         return -1;
 
     /* The shell only sends StartDownload; the verified manifest from the last
-     * check supplies anything it does not carry. */
-    u   = (url && url[0]) ? url : s->update.url;
-    sha = (sha256 && strlen(sha256) == 64) ? sha256 : s->update.sha256;
-    sz  = (size > 0) ? size : s->update.size;
-    ver = (version && version[0]) ? version : s->update.version;
+     * check supplies anything it does not carry. Copy into locals first: the
+     * fallbacks alias the state fields we are about to overwrite. */
+    snprintf(ubuf, sizeof(ubuf), "%s",
+             (url && url[0]) ? url : s->update.url);
+    snprintf(sbuf, sizeof(sbuf), "%s",
+             (sha256 && strlen(sha256) == 64) ? sha256 : s->update.sha256);
+    snprintf(vbuf, sizeof(vbuf), "%s",
+             (version && version[0]) ? version : s->update.version);
+    sz = (size > 0) ? size : s->update.size;
 
-    if (!u[0] || strlen(sha) != 64 || sz <= 0 || !ver[0]) {
+    /* Never combine a requested version with another version's URL/hash. */
+    if (version && version[0] && s->update.version[0] &&
+        strcmp(version, s->update.version) != 0) {
+        emit_error(s, "download", "invalid_bundle");
+        return -1;
+    }
+
+    if (!ubuf[0] || strlen(sbuf) != 64 || sz <= 0 || !vbuf[0]) {
         emit_error(s, "download", "invalid_bundle");
         return -1;
     }
@@ -485,20 +503,21 @@ playos_update_download_start(struct playos_init_state *s, const char *url,
     }
 
     snprintf(s->update.dest, sizeof(s->update.dest), "%s/%s.playosb",
-             UPDATE_DIR, ver);
+             UPDATE_DIR, vbuf);
     if (access(s->update.dest, R_OK) == 0) {
         emit_error(s, "download", "bundle_staged");
         return -1;
     }
     prune_staged(s->update.dest);
 
-    snprintf(s->update.url, sizeof(s->update.url), "%s", u);
-    snprintf(s->update.sha256, sizeof(s->update.sha256), "%s", sha);
-    snprintf(s->update.version, sizeof(s->update.version), "%s", ver);
+    snprintf(s->update.url, sizeof(s->update.url), "%s", ubuf);
+    snprintf(s->update.sha256, sizeof(s->update.sha256), "%s", sbuf);
+    snprintf(s->update.version, sizeof(s->update.version), "%s", vbuf);
     s->update.size = sz;
     snprintf(s->update.part, sizeof(s->update.part), "%s.part",
              s->update.dest);
-    unlink(s->update.part);
+    /* Keep an existing .part: the helper resumes when the size allows and the
+     * final SHA-256 still decides. */
 
     s->update.request_id++;
     snprintf(sizebuf, sizeof(sizebuf), "%lld", sz);
@@ -512,7 +531,7 @@ playos_update_download_start(struct playos_init_state *s, const char *url,
 
     s->update.phase = PLAYOS_UPDATE_DOWNLOADING;
     playos_log_write(s, "update", "download started for %s (%lld bytes)",
-                     ver, sz);
+                     vbuf, sz);
     return 0;
 }
 
