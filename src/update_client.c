@@ -40,6 +40,11 @@ extern void playos_log_write(struct playos_init_state *s, const char *tag,
     __attribute__((format(printf, 3, 4)));
 
 #define UPDATE_DIR          "/data/updates"
+#define UPDATE_URL_PATH     "/data/config/update-url"
+#define DEFAULT_MANIFEST_PROD \
+    "https://github.com/PlayOS-Foundation/playos-refdistro/releases/latest/download/playos-update.json"
+#define DEFAULT_MANIFEST_DEV \
+    "https://github.com/PlayOS-Foundation/playos-refdistro/releases/download/dev-latest/playos-update.json"
 #define HELPER_PATH         "/usr/bin/playos-update-fetch"
 #define BUILD_INFO_PATH     "/etc/playos/build-info"
 #define ALLOW_HTTP_MARKER   "/data/config/allow-http-update"
@@ -151,6 +156,47 @@ active_version(char *out, size_t out_sz)
         snprintf(out, out_sz, "%s", st.slot_b.version);
     else
         snprintf(out, out_sz, "%s", st.slot_a.version);
+}
+
+/*
+ * Resolve the manifest URL. An explicit URL wins; otherwise the first
+ * non-empty line of /data/config/update-url, and failing that the channel's
+ * default release asset. The default keeps the shell's Check button useful
+ * with no configuration at all.
+ */
+static void
+resolve_manifest_url(const char *url, char *out, size_t out_sz)
+{
+    const char *def;
+    FILE *f;
+    char line[512];
+
+    if (url && url[0]) {
+        snprintf(out, out_sz, "%s", url);
+        return;
+    }
+
+    f = fopen(UPDATE_URL_PATH, "r");
+    if (f != NULL) {
+        while (fgets(line, sizeof(line), f) != NULL) {
+            char *v = line;
+
+            v[strcspn(v, "\r\n")] = '\0';
+            while (*v == ' ' || *v == '\t')
+                v++;
+            if (*v != '\0') {
+                snprintf(out, out_sz, "%s", v);
+                fclose(f);
+                return;
+            }
+        }
+        fclose(f);
+    }
+
+    def = strcmp(playos_update_channel(), "prod") == 0
+              ? DEFAULT_MANIFEST_PROD
+              : DEFAULT_MANIFEST_DEV;
+    snprintf(out, out_sz, "%s", def);
 }
 
 /* ── Events to the shell ────────────────────────────────────────────── */
@@ -414,13 +460,11 @@ playos_update_check_start(struct playos_init_state *s, const char *url)
     const char *reason = NULL;
     char idbuf[32];
     char *argv[20];
+    char resolved[512];
 
     if (s->update.phase != PLAYOS_UPDATE_IDLE)
         return -1;
-    if (!url || !url[0]) {
-        emit_check_result(s, "error", "", 0, "manifest_fetch_failed");
-        return -1;
-    }
+    resolve_manifest_url(url, resolved, sizeof(resolved));
     if (preconditions(s, &reason) != 0) {
         emit_check_result(s, "error", "", 0, reason);
         return -1;
@@ -428,7 +472,7 @@ playos_update_check_start(struct playos_init_state *s, const char *url)
 
     remove_partials(s);
     s->update.request_id++;
-    snprintf(s->update.url, sizeof(s->update.url), "%s", url);
+    snprintf(s->update.url, sizeof(s->update.url), "%s", resolved);
     snprintf(s->update.manifest, sizeof(s->update.manifest),
              "%s/.manifest.%lld", UPDATE_DIR, s->update.request_id);
     snprintf(s->update.sig, sizeof(s->update.sig), "%s.sig",
@@ -443,7 +487,7 @@ playos_update_check_start(struct playos_init_state *s, const char *url)
     }
 
     s->update.phase = PLAYOS_UPDATE_CHECKING;
-    playos_log_write(s, "update", "check started for %s", url);
+    playos_log_write(s, "update", "check started for %s", s->update.url);
     return 0;
 }
 

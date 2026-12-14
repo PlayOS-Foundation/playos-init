@@ -19,7 +19,9 @@
 struct playos_ipc_message;
 
 /* Begin a check. Returns 0 when the helper was started (the result arrives as
- * an event), -1 when a precondition failed and the reason was already sent. */
+ * an event), -1 when a precondition failed and the reason was already sent.
+ * `url` may be NULL/empty: init then uses the first line of
+ * /data/config/update-url, else the channel's default release manifest. */
 int  playos_update_check_start(struct playos_init_state *s, const char *url);
 
 /* Begin a download of a manifest-described bundle. */
