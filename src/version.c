@@ -3,6 +3,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "playos-init/version.h"
 
@@ -49,4 +50,33 @@ playos_version_compare(const char *a, const char *b)
             return va[i] < vb[i] ? -1 : 1;
     }
     return 0;
+}
+
+int
+playos_build_info_version(const char *path, char *out, size_t out_sz)
+{
+    FILE *f;
+    char line[128];
+
+    if (out == NULL || out_sz == 0)
+        return -1;
+    out[0] = '\0';
+    if (path == NULL)
+        return -1;
+
+    f = fopen(path, "r");
+    if (f == NULL)
+        return -1;
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char *v;
+
+        if (strncmp(line, "PLAYOS_VERSION=", 15) != 0)
+            continue;
+        v = line + 15;
+        v[strcspn(v, "\r\n")] = '\0';
+        snprintf(out, out_sz, "%s", v);
+        break;
+    }
+    fclose(f);
+    return out[0] != '\0' ? 0 : -1;
 }

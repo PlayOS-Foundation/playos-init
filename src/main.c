@@ -29,6 +29,7 @@
 #include "playos-init/mount.h"
 #include "playos-init/boot_media.h"
 #include "playos-init/boot_slot.h"
+#include "playos-init/version.h"
 #include "playos-init/supervisor.h"
 #include "playos-init/ipc_handler.h"
 #include "playos-init/thermal.h"
@@ -383,6 +384,34 @@ int main(void)
                 } else {
                     playos_log_write(s, "init",
                                      "created default boot.json (slot A good)");
+                }
+            }
+
+            /* A clean install materializes the manufactured 0.1.0 default
+             * before any release version is known, and the update policy used
+             * to compare against it — so the first Check re-offered the
+             * installed version. Keep the active slot's recorded version in
+             * step with the rootfs that is actually running. */
+            {
+                char running[64];
+                struct boot_slot_state cur;
+
+                if (playos_build_info_version("/etc/playos/build-info",
+                                              running, sizeof(running)) == 0 &&
+                    boot_slot_read(PLAYOS_BOOT_JSON_PATH, &cur) == 0) {
+                    struct boot_slot_info *slot =
+                        (cur.active_slot == 'b') ? &cur.slot_b : &cur.slot_a;
+
+                    if (strcmp(slot->version, running) != 0) {
+                        snprintf(slot->version, sizeof(slot->version), "%s",
+                                 running);
+                        if (boot_slot_write(PLAYOS_BOOT_JSON_PATH, &cur) == 0) {
+                            playos_log_write(s, "init",
+                                             "boot.json slot %c version %s "
+                                             "(from build-info)",
+                                             cur.active_slot, running);
+                        }
+                    }
                 }
             }
         } else if (s->efi_mounted && already_pivoted &&

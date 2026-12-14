@@ -143,13 +143,17 @@ playos_update_channel(void)
     return channel;
 }
 
-/* Active slot's version from boot.json; empty when unavailable. */
+/* Version of the rootfs that is actually running. build-info is the truth;
+ * boot.json can still hold the manufactured 0.1.0 default after a clean
+ * install, which made the first check re-offer the installed version. */
 static void
 active_version(char *out, size_t out_sz)
 {
     struct boot_slot_state st;
 
     out[0] = '\0';
+    if (playos_build_info_version(BUILD_INFO_PATH, out, out_sz) == 0)
+        return;
     if (boot_slot_read(PLAYOS_BOOT_JSON_PATH, &st) != 0)
         return;
     if (st.active_slot == 'b')

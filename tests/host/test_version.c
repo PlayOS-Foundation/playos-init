@@ -7,8 +7,11 @@
  */
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "playos-init/version.h"
+
+#define BUILD_INFO_PATH "/tmp/playos-test-build-info"
 
 static void
 test_patch_ordering(void)
@@ -51,6 +54,34 @@ test_short_forms(void)
     assert(playos_version_compare("1.2", "1.2.1") < 0);
 }
 
+static void
+test_build_info_version(void)
+{
+    char out[64];
+    FILE *f;
+
+    /* The running rootfs version wins over boot.json (S23.4). */
+    f = fopen(BUILD_INFO_PATH, "w");
+    assert(f != NULL);
+    fputs("PLAYOS_CHANNEL=dev\nPLAYOS_VERSION=v0.3.2\n", f);
+    fclose(f);
+
+    assert(playos_build_info_version(BUILD_INFO_PATH, out, sizeof(out)) == 0);
+    assert(strcmp(out, "v0.3.2") == 0);
+
+    f = fopen(BUILD_INFO_PATH, "w");
+    assert(f != NULL);
+    fputs("PLAYOS_CHANNEL=dev\n", f);
+    fclose(f);
+    out[0] = 'x';
+    assert(playos_build_info_version(BUILD_INFO_PATH, out, sizeof(out)) != 0);
+    assert(out[0] == '\0');
+
+    remove(BUILD_INFO_PATH);
+    assert(playos_build_info_version(BUILD_INFO_PATH, out, sizeof(out)) != 0);
+    assert(out[0] == '\0');
+}
+
 int
 main(void)
 {
@@ -59,6 +90,7 @@ main(void)
     test_leading_v();
     test_empty_and_dev_are_oldest();
     test_short_forms();
+    test_build_info_version();
     printf("test_version: all checks passed\n");
     return 0;
 }
