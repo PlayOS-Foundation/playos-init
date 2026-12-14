@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <sys/mount.h>
 #include <sys/types.h>
 
 #include "playos-init/update.h"
@@ -734,6 +735,50 @@ write_boot_payload(const char *path, const struct update_info *info,
     return write_bundle_payload(path, boot, dest);
 }
 
+/* The ESP must be mounted and boot.json readable before we choose which slot
+ * to write. If the mount point exists but the ESP is not mounted (for example
+ * after the pivot in a rootfs that lost /EFI), try to mount it; never fall
+ * through with an unknown active slot. Tests pass a temp efi_root with their
+ * own boot_json_path, which is already readable. */
+static int
+ensure_efi_ready(const char *boot_json_path, const char *efi_root)
+{
+    char dev[128];
+
+    if (access(boot_json_path, R_OK) == 0)
+        return 0;
+    if (!efi_root || strcmp(efi_root, "/EFI") != 0)
+        return -1;
+    if (playos_find_partition_by_label("ESP", dev, sizeof(dev)) != 0)
+        return -1;
+    (void)mkdir(efi_root, 0755);
+    if (mount(dev, efi_root, "vfat", 0, NULL) != 0 && errno != EBUSY)
+        return -1;
+    return access(boot_json_path, R_OK) == 0 ? 0 : -1;
+}
+
+/* Refuse to write the slot that is currently mounted as /. */
+static int
+is_running_root(const char *device)
+{
+    FILE *f = fopen("/proc/mounts", "r");
+    char line[512];
+
+    if (!f)
+        return 0;
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char src[256], mnt[256];
+
+        if (sscanf(line, "%255s %255s", src, mnt) == 2 &&
+            strcmp(mnt, "/") == 0) {
+            fclose(f);
+            return strcmp(src, device) == 0;
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
 /*
  * Testable apply core. `boot_json_path` lets the host test point the A/B
  * accounting at a temp file instead of the real /EFI/playos/boot.json; the
@@ -758,6 +803,25 @@ int update_apply_at_root(const char *path, const char *boot_json_path,
         return rc;
     }
 
+    /* An unreadable boot.json once left `bs` uninitialised, so the apply
+     * could pick the running slot and overwrite the live rootfs. */
+    if (ensure_efi_ready(boot_json_path, efi_root) != 0) {
+        dprintf(STDERR_FILENO,
+                "playos-init: update: ESP/boot.json unavailable - refusing\n");
+        s_update_in_progress = 0;
+        return UPDATE_ERR_INTERNAL;
+    }
+
+    struct boot_slot_state bs;
+    memset(&bs, 0, sizeof(bs));
+    if (boot_slot_read(boot_json_path, &bs) != 0 ||
+        (bs.active_slot != 'a' && bs.active_slot != 'b')) {
+        dprintf(STDERR_FILENO,
+                "playos-init: update: cannot read boot.json - refusing\n");
+        s_update_in_progress = 0;
+        return UPDATE_ERR_INTERNAL;
+    }
+
     /* Sprint 46 / ADR-0016: once a boot manager is installed, a rootfs-only
      * update would pair the new rootfs with a stale boot payload. */
     if (info.payload_count == 1 && playos_boot_ab_present(efi_root)) {
@@ -767,9 +831,6 @@ int update_apply_at_root(const char *path, const char *boot_json_path,
         return UPDATE_ERR_BOOT_AB_REQUIRES_V2;
     }
 
-    struct boot_slot_state bs;
-    (void)boot_slot_read(boot_json_path, &bs);
-
     char inactive = (bs.active_slot == 'a') ? 'b' : 'a';
     char part_label[16];
     snprintf(part_label, sizeof(part_label), "playos-%c", inactive);
@@ -778,6 +839,14 @@ int update_apply_at_root(const char *path, const char *boot_json_path,
     if (playos_find_partition_by_label(part_label, device, sizeof(device)) != 0) {
         dprintf(STDERR_FILENO, "playos-init: update: partition %s not found\n",
                 part_label);
+        s_update_in_progress = 0;
+        return UPDATE_ERR_INTERNAL;
+    }
+
+    if (is_running_root(device)) {
+        dprintf(STDERR_FILENO,
+                "playos-init: update: refusing to write running slot %s\n",
+                device);
         s_update_in_progress = 0;
         return UPDATE_ERR_INTERNAL;
     }

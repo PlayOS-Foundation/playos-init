@@ -453,6 +453,22 @@ int main(void)
     assert(rc == UPDATE_ERR_BOOT_AB_REQUIRES_V2);
     printf("PASS: v1 rejected in boot-A/B mode\n");
 
+    /* 9e. An unreadable boot.json must refuse before touching any slot. */
+    char missing_boot[PATH_MAX], untouched[PATH_MAX];
+    const unsigned char keep[] = "KEEP";
+    snprintf(missing_boot, sizeof(missing_boot), "%s/missing-boot.json", dir);
+    snprintf(untouched, sizeof(untouched), "%s/untouched-slot.raw", dir);
+    write_file(untouched, keep, sizeof(keep) - 1);
+    snprintf(g_partition_device, sizeof(g_partition_device), "%s", untouched);
+    rc = update_apply_at_root(v2_path, missing_boot, esp, mgr);
+    assert(rc == UPDATE_ERR_INTERNAL);
+    {
+        unsigned char kbuf[4] = {0};
+        read_file_into(untouched, kbuf, sizeof(keep) - 1);
+        assert(memcmp(kbuf, keep, sizeof(keep) - 1) == 0);
+    }
+    printf("PASS: missing boot.json refused before writing any slot\n");
+
     /* 10. update_apply_at writes the payload into the inactive slot and
      * flips boot.json to that slot (active a -> b). */
     char apply_boot[PATH_MAX];
