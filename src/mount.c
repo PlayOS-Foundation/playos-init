@@ -1885,15 +1885,12 @@ int playos_data_create_dirs(void)
     /* Final MVP /data layout — /data/log is the shipped singular spelling. */
     const char *dirs[] = {
         "/data/games",
-        "/data/saves",
-        "/data/cache",
         "/data/log",
         "/data/system",
         "/data/profiles",
         "/data/resources",
         "/data/downloads",
         "/data/updates",
-        "/data/screenshots",
         "/data/config",
         NULL
     };

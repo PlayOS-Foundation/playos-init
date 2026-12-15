@@ -40,10 +40,12 @@
 /* 1. Disable privilege escalation for this process and its children. */
 int playos_security_disable_priv_escalation(void);
 
-/* 2. Apply the Landlock filesystem allowlist for `game_id`.
- * Returns 0 on success, 1 if Landlock is unsupported (caller logs an
- * alert but continues), -1 on a hard error. */
-int playos_security_apply_landlock(const char *game_id);
+/* 2. Apply the Landlock filesystem allowlist for `game_id` in the active
+ * user profile `profile_id` (Sprint 21). Paths are
+ * /data/profiles/<profile_id>/{saves,cache}/<game_id>. Returns 0 on
+ * success, 1 if Landlock is unsupported (caller logs an alert but
+ * continues), -1 on a hard error. */
+int playos_security_apply_landlock(const char *game_id, const char *profile_id);
 
 /* Landlock path policy, data-driven for Sprint 21 profile scoping. The
  * per-game /data paths are built by playos_security_apply_landlock();

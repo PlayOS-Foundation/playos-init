@@ -231,6 +231,9 @@ struct playos_init_state {
     int                 game_stopped;         /* SIGSTOP sent to game (Sprint 7) */
     long long           bg_since_ms;          /* monotonic ms when BACKGROUND was delivered */
 
+    /* Local user profiles (Sprint 21) */
+    char                profile_id[33];       /* active profile id ("default", "uN", "guest") */
+
     /* Power / thermal (Sprint 9) */
     int                 active_profile;       /* PLAYOS_PERF_PROFILE_* */
     int                 thermal_state;        /* PLAYOS_THERMAL_STATE_* */

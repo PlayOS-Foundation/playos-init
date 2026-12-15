@@ -4,6 +4,7 @@
  * Separate from main.c so tests can link against it without
  * pulling in the PID 1 main() entry point.
  */
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <sys/types.h>
@@ -34,6 +35,7 @@ void playos_init_state_init(struct playos_init_state *s)
     s->overlay_restarts.window_start = time(NULL);
     s->recovery_mode = 0;
     s->recovery_ui_pid = -1;
+    snprintf(s->profile_id, sizeof(s->profile_id), "default");
     s->active_profile = 0;
     s->thermal_state = 0;
     s->thermal_critical_since_ms = 0;

@@ -37,6 +37,7 @@ set(PLAYOS_INIT_SOURCES
     src/update_client.c
     src/version.c
     src/time_sync.c
+    src/profile.c
     # Sprint 12 security sandbox
     src/security/sandbox.c
     src/security/landlock.c
@@ -65,6 +66,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/sha256.h
     include/playos-init/security.h
     include/playos-init/time_sync.h
+    include/playos-init/profile.h
 )
 
 # ── Executable ──────────────────────────────────────────────────────
@@ -217,6 +219,15 @@ if(BUILD_TESTS)
     target_include_directories(test_version PRIVATE include)
     target_compile_options(test_version PRIVATE -Wall -Wextra)
     add_test(NAME version COMMAND test_version)
+
+    # Sprint 21: local user profile registry, migration and guest wipe
+    add_executable(test_profiles
+        tests/host/test_profiles.c
+        src/profile.c
+    )
+    target_include_directories(test_profiles PRIVATE include)
+    target_compile_options(test_profiles PRIVATE -Wall -Wextra)
+    add_test(NAME profiles COMMAND test_profiles)
 
     # Sprint 12 security tests (seccomp/Landlock run in forked children).
     add_executable(test_security

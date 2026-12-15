@@ -56,6 +56,19 @@ extern "C" {
  * edit /EFI/playos/boot.json directly (Sprint 14). */
 #define PLAYOS_IPC_TYPE_ROLLBACK_SLOT          "RollbackSlot"
 
+/* ── Local user profiles (Sprint 21) ─────────────────────────── */
+#define PLAYOS_IPC_TYPE_LIST_PROFILES            "ListProfiles"
+#define PLAYOS_IPC_TYPE_PROFILES_REPORT          "ProfilesReport"
+#define PLAYOS_IPC_TYPE_CREATE_PROFILE           "CreateProfile"
+#define PLAYOS_IPC_TYPE_PROFILE_CREATED          "ProfileCreated"
+#define PLAYOS_IPC_TYPE_UPDATE_PROFILE           "UpdateProfile"
+#define PLAYOS_IPC_TYPE_PROFILE_UPDATED          "ProfileUpdated"
+#define PLAYOS_IPC_TYPE_DELETE_PROFILE           "DeleteProfile"
+#define PLAYOS_IPC_TYPE_PROFILE_DELETED          "ProfileDeleted"
+#define PLAYOS_IPC_TYPE_SET_ACTIVE_PROFILE       "SetActiveProfile"
+#define PLAYOS_IPC_TYPE_ACTIVE_PROFILE_CHANGED   "ActiveProfileChanged"
+#define PLAYOS_IPC_TYPE_PROFILE_ERROR            "ProfileError"
+
 /* ── Compositor control (Sprint 7) ─────────────────────────── */
 /* init → compositor */
 #define PLAYOS_IPC_TYPE_SET_EXPECTED_GAME    "SetExpectedGame"

@@ -1902,11 +1902,15 @@ pid_t playos_supervisor_spawn_game(struct playos_init_state *s,
         setenv("PLAYOS_GAME_ID", game_id, 1);
         {
             char p[640];
+            const char *pid = s->profile_id[0] ? s->profile_id : "default";
+            setenv("PLAYOS_PROFILE_ID", pid, 1);
             snprintf(p, sizeof(p), "/data/games/%s", game_id);
             setenv("PLAYOS_INSTALL_PATH", p, 1);
-            snprintf(p, sizeof(p), "/data/saves/%s", game_id);
+            snprintf(p, sizeof(p), "/data/profiles/%s/saves/%s", pid,
+                     game_id);
             setenv("PLAYOS_SAVE_PATH", p, 1);
-            snprintf(p, sizeof(p), "/data/cache/%s", game_id);
+            snprintf(p, sizeof(p), "/data/profiles/%s/cache/%s", pid,
+                     game_id);
             setenv("PLAYOS_CACHE_PATH", p, 1);
         }
         setenv("PLAYOS_LAUNCH_TOKEN", s->launch_token, 1);
@@ -1941,7 +1945,8 @@ pid_t playos_supervisor_spawn_game(struct playos_init_state *s,
         }
 
         {
-            int ll = playos_security_apply_landlock(game_id);
+            int ll = playos_security_apply_landlock(
+                game_id, s->profile_id[0] ? s->profile_id : "default");
             if (ll == 1) {
                 dprintf(STDERR_FILENO,
                         "playos-init: WARN: Landlock unsupported on this "

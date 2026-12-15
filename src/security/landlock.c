@@ -102,10 +102,60 @@
  * PLAYOS_LL_PATH_MAX bytes. Returns 0 on success, -1 on overflow.
  */
 static int
-ll_game_path(char *out, size_t outsz, const char *game_id, const char *kind)
+ll_profile_ok(const char *profile_id)
 {
-    int n = snprintf(out, outsz, "/data/%s/%s", kind, game_id);
+    size_t len;
+
+    if (!profile_id || !profile_id[0])
+        return 0;
+    len = strlen(profile_id);
+    if (len > 32)
+        return 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = profile_id[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return (profile_id[0] >= 'a' && profile_id[0] <= 'z') ||
+           (profile_id[0] >= '0' && profile_id[0] <= '9');
+}
+
+static int
+ll_game_path(char *out, size_t outsz, const char *game_id,
+             const char *profile_id, const char *kind)
+{
+    int n;
+
+    if (!profile_id || !profile_id[0])
+        profile_id = "default";
+    if (!ll_profile_ok(profile_id))
+        return -1;
+    n = snprintf(out, outsz, "/data/profiles/%s/%s/%s", profile_id, kind,
+                 game_id);
     return (n < 0 || (size_t)n >= outsz) ? -1 : 0;
+}
+
+static int
+ll_ensure_path(const char *path, mode_t mode)
+{
+    char buf[PLAYOS_LL_PATH_MAX];
+    size_t len = strlen(path);
+
+    if (len == 0 || len >= sizeof(buf))
+        return -1;
+    memcpy(buf, path, len + 1);
+    for (char *q = buf + 1; *q; q++) {
+        if (*q != '/')
+            continue;
+        *q = '\0';
+        if (mkdir(buf, 0755) != 0 && errno != EEXIST)
+            return -1;
+        *q = '/';
+    }
+    if (mkdir(buf, mode) != 0 && errno != EEXIST)
+        return -1;
+    return 0;
 }
 
 /* ── Raw syscall wrappers ──────────────────────────────────────────── */
@@ -308,20 +358,44 @@ fail:
 /* ── Per-game entry point (production path) ────────────────────────── */
 
 int
-playos_security_apply_landlock(const char *game_id)
+playos_security_apply_landlock(const char *game_id, const char *profile_id)
 {
     char      saves[PLAYOS_LL_PATH_MAX];
     char      cache[PLAYOS_LL_PATH_MAX];
     char      games[PLAYOS_LL_PATH_MAX];
+    char      prof_saves[PLAYOS_LL_PATH_MAX];
+    char      prof_cache[PLAYOS_LL_PATH_MAX];
     struct playos_landlock_paths p;
 
-    /* Per-game data directories must exist before their path rules are
-     * added (and before the game, as uid 1001, tries to write them). */
-    if (ll_game_path(saves, sizeof(saves), game_id, "saves") != 0 ||
-        ll_game_path(cache, sizeof(cache), game_id, "cache") != 0 ||
-        ll_game_path(games, sizeof(games), game_id, "games") != 0)
-        return -1;
+    if (!profile_id || !profile_id[0])
+        profile_id = "default";
 
+    /* Per-game data directories must exist before their path rules are
+     * added (and before the game, as uid 1001, tries to write them). The
+     * profile parents are traversable 0755 root; only the per-game leaf is
+     * 0700 playos-game. */
+    if (ll_game_path(saves, sizeof(saves), game_id, profile_id, "saves") != 0 ||
+        ll_game_path(cache, sizeof(cache), game_id, profile_id, "cache") != 0)
+        return -1;
+    {
+        int gn = snprintf(games, sizeof(games), "/data/games/%s", game_id);
+        if (gn < 0 || (size_t)gn >= sizeof(games))
+            return -1;
+    }
+
+    {
+        int n1 = snprintf(prof_saves, sizeof(prof_saves),
+                          "/data/profiles/%s/saves", profile_id);
+        int n2 = snprintf(prof_cache, sizeof(prof_cache),
+                          "/data/profiles/%s/cache", profile_id);
+        if (n1 < 0 || (size_t)n1 >= sizeof(prof_saves) ||
+            n2 < 0 || (size_t)n2 >= sizeof(prof_cache))
+            return -1;
+        if (ll_ensure_path("/data/profiles", 0755) != 0 ||
+            ll_ensure_path(prof_saves, 0755) != 0 ||
+            ll_ensure_path(prof_cache, 0755) != 0)
+            return -1;
+    }
     if (ensure_game_dir(saves) != 0 || ensure_game_dir(cache) != 0)
         return -1;
 

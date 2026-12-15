@@ -33,6 +33,7 @@
 #include "playos-init/update_client.h"
 #include "playos-init/time_sync.h"
 #include "playos-init/ipc_handler.h"
+#include "playos-init/profile.h"
 
 /* ── External dependencies ───────────────────────────────────────── */
 
@@ -62,6 +63,7 @@ static int build_status_json(char *buf, size_t size,
         "\"compositor_pid\":%d,"
         "\"game_pid\":%d,"
         "\"game_id\":\"%s\","
+        "\"profile_id\":\"%s\","
         "\"boot_stage\":%d,"
         "\"recovery\":%d}",
         PLAYOS_IPC_PROTOCOL_VERSION,
@@ -70,6 +72,7 @@ static int build_status_json(char *buf, size_t size,
         s->compositor_pid,
         s->game_pid,
         s->game_id ? s->game_id : "",
+        s->profile_id[0] ? s->profile_id : "default",
         (int)s->boot_stage,
         s->recovery_mode);
 }
@@ -321,6 +324,358 @@ send_time_status(struct playos_init_state *s, int client_fd)
     playos_ipc_message_free(&reply);
 }
 
+#define PLAYOS_PROFILE_ROOT        "/data"
+#define PLAYOS_PROFILE_REGISTRY    "/data/config/profiles.json"
+
+static void
+send_raw_json(int client_fd, const char *json, size_t len)
+{
+    struct playos_ipc_frame *frame;
+
+    if (!json || len == 0 || len > PLAYOS_IPC_MAX_BODY)
+        return;
+    frame = malloc(sizeof(*frame) + len);
+    if (!frame)
+        return;
+    frame->magic = PLAYOS_IPC_MAGIC;
+    frame->length = (uint32_t)len;
+    memcpy(frame->body, json, len);
+    (void)!write(client_fd, frame, sizeof(*frame) + len);
+    free(frame);
+}
+
+static void
+send_profile_error(int client_fd, const char *reason)
+{
+    char json[192];
+    int len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"reason\":\"%s\"}",
+                       PLAYOS_IPC_PROTOCOL_VERSION,
+                       PLAYOS_IPC_TYPE_PROFILE_ERROR,
+                       reason ? reason : "io");
+    if (len > 0 && (size_t)len < sizeof(json))
+        send_raw_json(client_fd, json, (size_t)len);
+}
+
+static int
+profile_registry_load(struct playos_init_state *s,
+                      struct playos_profile_registry *r)
+{
+    if (playos_profiles_load(r, PLAYOS_PROFILE_REGISTRY) == 0) {
+        (void)playos_profiles_resolve_active(r);
+        return 0;
+    }
+    if (playos_profiles_registry_default(r, (long long)time(NULL)) != 0)
+        return -1;
+    playos_log_write(s, "profile",
+                     "registry missing/corrupt — synthesized default");
+    if (playos_profiles_save(r, PLAYOS_PROFILE_REGISTRY) != 0)
+        return -1;
+    return 0;
+}
+
+static int
+profile_get_name(const char *json, char *name, size_t name_sz)
+{
+    char raw[256];
+
+    if (playos_profiles_json_get_string(json, "name", raw, sizeof(raw)) != 0)
+        return -1;
+    if (playos_profile_trim_name(raw, name, name_sz) != 0)
+        return -1;
+    if (!playos_profile_name_valid(name))
+        return -1;
+    return 0;
+}
+
+static void
+handle_profile_message(struct playos_init_state *s, int client_fd,
+                       const struct playos_ipc_message *msg)
+{
+    struct playos_profile_registry r;
+
+    if (strcmp(msg->type, PLAYOS_IPC_TYPE_LIST_PROFILES) == 0) {
+        char *buf = malloc(PLAYOS_IPC_MAX_BODY + 1);
+        int len;
+
+        if (!buf) {
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        if (profile_registry_load(s, &r) != 0) {
+            free(buf);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        len = playos_profiles_format_list(&r, buf, PLAYOS_IPC_MAX_BODY);
+        if (len < 0)
+            send_profile_error(client_fd, "io");
+        else
+            send_raw_json(client_fd, buf, (size_t)len);
+        playos_profiles_registry_free(&r);
+        free(buf);
+        return;
+    }
+
+    if (strcmp(msg->type, PLAYOS_IPC_TYPE_CREATE_PROFILE) == 0) {
+        char name[PLAYOS_PROFILE_NAME_LEN];
+        char color[PLAYOS_PROFILE_COLOR_LEN];
+        char id[PLAYOS_PROFILE_ID_LEN];
+        char pbuf[512], reply[700];
+        struct playos_profile *p;
+        int idnum, rlen;
+
+        if (profile_get_name(msg->json_raw, name, sizeof(name)) != 0 ||
+            playos_profiles_json_get_string(msg->json_raw, "color", color,
+                                            sizeof(color)) != 0 ||
+            !playos_profile_color_valid(color)) {
+            send_profile_error(client_fd,
+                               profile_get_name(msg->json_raw, name,
+                                                sizeof(name)) != 0
+                                   ? "invalid_name" : "invalid_color");
+            return;
+        }
+        if (profile_registry_load(s, &r) != 0) {
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        idnum = r.next_id < 2 ? 2 : r.next_id;
+        do {
+            snprintf(id, sizeof(id), "u%d", idnum++);
+        } while (playos_profiles_find(&r, id));
+        r.next_id = idnum;
+        p = playos_profiles_add(&r);
+        if (!p) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        snprintf(p->id, sizeof(p->id), "%s", id);
+        snprintf(p->name, sizeof(p->name), "%s", name);
+        snprintf(p->color, sizeof(p->color), "%s", color);
+        p->created_at = (long long)time(NULL);
+        p->linked_account_id[0] = '\0';
+        if (playos_profiles_save(&r, PLAYOS_PROFILE_REGISTRY) != 0) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        if (playos_profiles_format_profile(p, pbuf, sizeof(pbuf)) < 0) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        rlen = snprintf(reply, sizeof(reply),
+                        "{\"v\":%d,\"type\":\"%s\",\"profile\":%s}",
+                        PLAYOS_IPC_PROTOCOL_VERSION,
+                        PLAYOS_IPC_TYPE_PROFILE_CREATED, pbuf);
+        if (rlen > 0 && (size_t)rlen < sizeof(reply))
+            send_raw_json(client_fd, reply, (size_t)rlen);
+        else
+            send_profile_error(client_fd, "io");
+        playos_profiles_registry_free(&r);
+        return;
+    }
+
+    if (strcmp(msg->type, PLAYOS_IPC_TYPE_UPDATE_PROFILE) == 0) {
+        char id[PLAYOS_PROFILE_ID_LEN];
+        char name[PLAYOS_PROFILE_NAME_LEN];
+        char color[PLAYOS_PROFILE_COLOR_LEN];
+        char pbuf[512], reply[700];
+        struct playos_profile *p;
+        int rlen;
+
+        if (playos_profiles_json_get_string(msg->json_raw, "id", id,
+                                            sizeof(id)) != 0 ||
+            !playos_profile_id_valid(id)) {
+            send_profile_error(client_fd, "invalid_id");
+            return;
+        }
+        if (strcmp(id, "guest") == 0) {
+            send_profile_error(client_fd, "reserved_id");
+            return;
+        }
+        if (profile_get_name(msg->json_raw, name, sizeof(name)) != 0) {
+            send_profile_error(client_fd, "invalid_name");
+            return;
+        }
+        if (playos_profiles_json_get_string(msg->json_raw, "color", color,
+                                            sizeof(color)) != 0 ||
+            !playos_profile_color_valid(color)) {
+            send_profile_error(client_fd, "invalid_color");
+            return;
+        }
+        if (profile_registry_load(s, &r) != 0) {
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        p = playos_profiles_find(&r, id);
+        if (!p) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "not_found");
+            return;
+        }
+        snprintf(p->name, sizeof(p->name), "%s", name);
+        snprintf(p->color, sizeof(p->color), "%s", color);
+        if (playos_profiles_save(&r, PLAYOS_PROFILE_REGISTRY) != 0) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        if (playos_profiles_format_profile(p, pbuf, sizeof(pbuf)) < 0) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        rlen = snprintf(reply, sizeof(reply),
+                        "{\"v\":%d,\"type\":\"%s\",\"profile\":%s}",
+                        PLAYOS_IPC_PROTOCOL_VERSION,
+                        PLAYOS_IPC_TYPE_PROFILE_UPDATED, pbuf);
+        if (rlen > 0 && (size_t)rlen < sizeof(reply))
+            send_raw_json(client_fd, reply, (size_t)rlen);
+        else
+            send_profile_error(client_fd, "io");
+        playos_profiles_registry_free(&r);
+        return;
+    }
+
+    if (strcmp(msg->type, PLAYOS_IPC_TYPE_DELETE_PROFILE) == 0) {
+        char id[PLAYOS_PROFILE_ID_LEN];
+        int delete_data = 0;
+        char reply[700];
+        int rlen;
+
+        if (playos_profiles_json_get_string(msg->json_raw, "id", id,
+                                            sizeof(id)) != 0 ||
+            !playos_profile_id_valid(id)) {
+            send_profile_error(client_fd, "invalid_id");
+            return;
+        }
+        if (strcmp(id, "guest") == 0) {
+            send_profile_error(client_fd, "reserved_id");
+            return;
+        }
+        if (s->game_pid != 0) {
+            send_profile_error(client_fd, "game_running");
+            return;
+        }
+        (void)json_get_bool(msg->json_raw, "delete_data", &delete_data);
+
+        if (profile_registry_load(s, &r) != 0) {
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        if (!playos_profiles_find(&r, id)) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "not_found");
+            return;
+        }
+        if (delete_data &&
+            playos_profiles_delete_dir(PLAYOS_PROFILE_ROOT, id) != 0) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        if (!delete_data)
+            playos_log_write(s, "profile",
+                             "user %s removed; data kept for recovery", id);
+        (void)playos_profiles_remove(&r, id);
+        if (strcmp(r.active, id) == 0) {
+            struct playos_profile *d = playos_profiles_find(&r, "default");
+            if (d)
+                snprintf(r.active, sizeof(r.active), "default");
+            else if (r.count > 0)
+                snprintf(r.active, sizeof(r.active), "%s", r.profiles[0].id);
+            else
+                snprintf(r.active, sizeof(r.active), "guest");
+        }
+        if (playos_profiles_save(&r, PLAYOS_PROFILE_REGISTRY) != 0) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        snprintf(s->profile_id, sizeof(s->profile_id), "%s", r.active);
+        rlen = snprintf(reply, sizeof(reply),
+                        "{\"v\":%d,\"type\":\"%s\",\"id\":\"%s\","
+                        "\"active\":\"%s\"}",
+                        PLAYOS_IPC_PROTOCOL_VERSION,
+                        PLAYOS_IPC_TYPE_PROFILE_DELETED, id, r.active);
+        if (rlen > 0 && (size_t)rlen < sizeof(reply))
+            send_raw_json(client_fd, reply, (size_t)rlen);
+        else
+            send_profile_error(client_fd, "io");
+        playos_log_write(s, "profile", "deleted user %s (data=%s)", id,
+                         delete_data ? "erased" : "kept");
+        playos_profiles_registry_free(&r);
+        return;
+    }
+
+    if (strcmp(msg->type, PLAYOS_IPC_TYPE_SET_ACTIVE_PROFILE) == 0) {
+        char id[PLAYOS_PROFILE_ID_LEN];
+        char reply[256];
+        int was_guest;
+        int rlen;
+
+        if (playos_profiles_json_get_string(msg->json_raw, "id", id,
+                                            sizeof(id)) != 0 ||
+            !playos_profile_id_valid(id)) {
+            send_profile_error(client_fd, "invalid_id");
+            return;
+        }
+        if (s->game_pid != 0) {
+            send_profile_error(client_fd, "game_running");
+            return;
+        }
+        if (profile_registry_load(s, &r) != 0) {
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        was_guest = (strcmp(r.active, "guest") == 0);
+        if (strcmp(id, "guest") != 0 && !playos_profiles_find(&r, id)) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "not_found");
+            return;
+        }
+        if (strcmp(id, "guest") == 0) {
+            if (playos_profiles_wipe_guest(PLAYOS_PROFILE_ROOT) != 0 ||
+                playos_profiles_ensure_dirs(PLAYOS_PROFILE_ROOT, "guest") != 0) {
+                playos_profiles_registry_free(&r);
+                send_profile_error(client_fd, "io");
+                return;
+            }
+        } else {
+            if (was_guest) {
+                if (playos_profiles_wipe_guest(PLAYOS_PROFILE_ROOT) != 0)
+                    playos_log_write(s, "profile",
+                                     "WARN: guest wipe failed on leave");
+            }
+            if (playos_profiles_ensure_dirs(PLAYOS_PROFILE_ROOT, id) != 0) {
+                playos_profiles_registry_free(&r);
+                send_profile_error(client_fd, "io");
+                return;
+            }
+        }
+        snprintf(r.active, sizeof(r.active), "%s", id);
+        if (playos_profiles_save(&r, PLAYOS_PROFILE_REGISTRY) != 0) {
+            playos_profiles_registry_free(&r);
+            send_profile_error(client_fd, "io");
+            return;
+        }
+        snprintf(s->profile_id, sizeof(s->profile_id), "%s", id);
+        rlen = snprintf(reply, sizeof(reply),
+                        "{\"v\":%d,\"type\":\"%s\",\"active\":\"%s\"}",
+                        PLAYOS_IPC_PROTOCOL_VERSION,
+                        PLAYOS_IPC_TYPE_ACTIVE_PROFILE_CHANGED, id);
+        if (rlen > 0 && (size_t)rlen < sizeof(reply))
+            send_raw_json(client_fd, reply, (size_t)rlen);
+        else
+            send_profile_error(client_fd, "io");
+        playos_log_write(s, "profile", "active profile: %s", id);
+        playos_profiles_registry_free(&r);
+        return;
+    }
+}
+
 static int handle_message(struct playos_init_state *s, int client_fd,
                           const char *raw_body, size_t body_len)
 {
@@ -367,9 +722,20 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         return 0;
     }
 
+    /* ── Local user profiles (Sprint 21) ─────────────────────── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_LIST_PROFILES) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_CREATE_PROFILE) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_UPDATE_PROFILE) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_DELETE_PROFILE) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_SET_ACTIVE_PROFILE) == 0) {
+        handle_profile_message(s, client_fd, &msg);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
     /* ── QueryStatus ─────────────────────────────────────────── */
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_QUERY_STATUS) == 0) {
-        char status_json[512];
+        char status_json[768];
         int status_len = build_status_json(status_json, sizeof(status_json), s);
 
         if (status_len < 0 || (size_t)status_len >= sizeof(status_json)) {
@@ -892,12 +1258,16 @@ static int handle_message(struct playos_init_state *s, int client_fd,
                                  "FactoryReset: failed to reset /data/games");
             }
         }
-        if (erase_saves) {
-            playos_log_write(s, "ipc", "FactoryReset: erasing /data/saves");
-            if (rmtree("/data/saves") != 0) {
+        if (erase_saves || erase_config) {
+            playos_log_write(s, "ipc", "FactoryReset: erasing /data/profiles");
+            if (rmtree("/data/profiles") != 0) {
                 playos_log_write(s, "ipc",
-                                 "FactoryReset: failed to reset /data/saves");
+                                 "FactoryReset: failed to reset /data/profiles");
             }
+            (void)unlink("/data/config/profiles.json");
+            (void)unlink("/data/config/profiles.json.bak");
+            (void)unlink("/data/config/profiles.json.bad");
+            snprintf(s->profile_id, sizeof(s->profile_id), "default");
         }
         if (erase_logs) {
             playos_log_write(s, "ipc", "FactoryReset: erasing /data/log");

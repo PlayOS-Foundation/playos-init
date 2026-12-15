@@ -36,6 +36,7 @@
 #include "playos-init/recovery.h"
 #include "playos-init/time_sync.h"
 #include "playos-init/update_client.h"
+#include "playos-init/profile.h"
 
 /* ── Global state ────────────────────────────────────────────────── */
 
@@ -472,6 +473,17 @@ int main(void)
         /* /data/log now exists — persist the boot trace to the USB. */
         playos_log_open_persistent(s);
         playos_log_write(s, "init", "persistent log opened on /data/log/init.log");
+
+        /* Sprint 21: local user profiles — one-time .migrated-v1 migration,
+         * registry load/synthesis, active selection and guest wipe. Never
+         * fatal: a failure leaves the default profile active and is retried
+         * on the next boot (the marker is written last). */
+        if (playos_profiles_boot(s) == 0)
+            playos_log_write(s, "init", "active profile: %s", s->profile_id);
+        else
+            playos_log_write(s, "init",
+                             "WARN: profile boot incomplete — active %s",
+                             s->profile_id);
 
         /* Sprint 47: seed or restore the clock before anything can use it.
          * Never fatal — a device with no usable clock still boots. */

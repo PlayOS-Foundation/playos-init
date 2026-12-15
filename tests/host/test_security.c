@@ -172,6 +172,7 @@ static char ll_run[80];
 static char ll_tmp[80];
 static char ll_devsnd[80];
 static char ll_devdri[80];
+static char ll_other_profile[64];
 
 static int
 setup_landlock_dirs(void)
@@ -185,6 +186,7 @@ setup_landlock_dirs(void)
     snprintf(ll_tmp, sizeof(ll_tmp), "%s/scratch", ll_root);
     snprintf(ll_devsnd, sizeof(ll_devsnd), "%s/snd", ll_root);
     snprintf(ll_devdri, sizeof(ll_devdri), "%s/dri", ll_root);
+    snprintf(ll_other_profile, sizeof(ll_other_profile), "%s/other", ll_root);
 
     if (mkdir(ll_root, 0700) != 0)
         return -1;
@@ -219,6 +221,13 @@ setup_landlock_dirs(void)
         if (fd < 0)
             return -1;
         close(fd);
+        if (mkdir(ll_other_profile, 0700) != 0)
+            return -1;
+        snprintf(path, sizeof(path), "%s/save0.dat", ll_other_profile);
+        fd = open(path, O_WRONLY | O_CREAT, 0600);
+        if (fd < 0)
+            return -1;
+        close(fd);
         snprintf(path, sizeof(path), "%s/renderD128", ll_devdri);
         fd = open(path, O_WRONLY | O_CREAT, 0660);
         if (fd < 0)
@@ -234,7 +243,7 @@ child_landlock(void)
     struct playos_landlock_paths p;
     int                          rc;
     int                          fd;
-    char                         path[96];
+    char                         path[160];
 
     if (playos_security_disable_priv_escalation() != 0)
         return 20;
@@ -297,6 +306,14 @@ child_landlock(void)
     if (fd >= 0) {
         close(fd);
         return 25;
+    }
+
+    /* Denied: write into another profile's save directory (Sprint 21). */
+    snprintf(path, sizeof(path), "%s/save0.dat", ll_other_profile);
+    fd = open(path, O_WRONLY);
+    if (fd >= 0) {
+        close(fd);
+        return 27;
     }
 
     return 0;
