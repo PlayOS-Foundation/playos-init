@@ -65,8 +65,10 @@
      LANDLOCK_ACCESS_FS_MAKE_FIFO | LANDLOCK_ACCESS_FS_MAKE_BLOCK |        \
      LANDLOCK_ACCESS_FS_MAKE_SYM)
 
-/* Read-only game content: files + dynamic traversal. */
-#define LL_GAME_RO (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_EXECUTE)
+/* Read-only game content: files, directory listing and dynamic traversal. */
+#define LL_GAME_RO                                                          \
+    (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR |           \
+     LANDLOCK_ACCESS_FS_EXECUTE)
 
 /* Device directories must be enumerable: libdrm/Mesa, ALSA and evdev all
  * opendir()+readdir() their node directories to discover devices (e.g. Mesa's
@@ -92,6 +94,10 @@
      LANDLOCK_ACCESS_FS_TRUNCATE | LANDLOCK_ACCESS_FS_MAKE_REG |           \
      LANDLOCK_ACCESS_FS_MAKE_DIR | LANDLOCK_ACCESS_FS_REMOVE_FILE |        \
      LANDLOCK_ACCESS_FS_REMOVE_DIR)
+
+/* Per-game saves/cache are browsable by the game: files + listing + writes. */
+#define LL_RW_DIR_LISTABLE                                                 \
+    (LL_RW_DIR | LANDLOCK_ACCESS_FS_READ_DIR)
 
 /* ── Path construction (data-driven for Sprint 21 profile scoping) ──── */
 
@@ -268,9 +274,11 @@ playos_landlock_apply_ruleset(const struct playos_landlock_paths *p)
     /* Allowlist. Any path not covered by one of these rules is denied. */
     if (landlock_add_path_rule(ruleset_fd, LL_GAME_RO, p->game_dir) != 0)
         goto fail;
-    if (landlock_add_path_rule(ruleset_fd, LL_RW_DIR, p->saves_dir) != 0)
+    if (landlock_add_path_rule(ruleset_fd, LL_RW_DIR_LISTABLE,
+                               p->saves_dir) != 0)
         goto fail;
-    if (landlock_add_path_rule(ruleset_fd, LL_RW_DIR, p->cache_dir) != 0)
+    if (landlock_add_path_rule(ruleset_fd, LL_RW_DIR_LISTABLE,
+                               p->cache_dir) != 0)
         goto fail;
     if (landlock_add_path_rule(ruleset_fd, LL_RW_DIR, p->tmp_dir) != 0)
         goto fail;

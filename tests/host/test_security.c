@@ -15,6 +15,7 @@
 #include "playos-init/security.h"
 
 #include <assert.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -279,12 +280,44 @@ child_landlock(void)
         return 22;
     close(fd);
 
+    /* Allowed: list the game dir (games may scan their own resources). */
+    {
+        DIR *d = opendir(ll_game);
+        struct dirent *de;
+        int found = 0;
+        if (d == NULL)
+            return 28;
+        while ((de = readdir(d)) != NULL) {
+            if (strcmp(de->d_name, "asset.txt") == 0)
+                found = 1;
+        }
+        closedir(d);
+        if (!found)
+            return 29;
+    }
+
     /* Allowed: create a file in the saves dir. */
     snprintf(path, sizeof(path), "%s/save0.dat", ll_saves);
     fd = open(path, O_WRONLY | O_CREAT, 0600);
     if (fd < 0)
         return 23;
     close(fd);
+
+    /* Allowed: list the saves dir (file browsers / save slots). */
+    {
+        DIR *d = opendir(ll_saves);
+        struct dirent *de;
+        int found = 0;
+        if (d == NULL)
+            return 31;
+        while ((de = readdir(d)) != NULL) {
+            if (strcmp(de->d_name, "save0.dat") == 0)
+                found = 1;
+        }
+        closedir(d);
+        if (!found)
+            return 32;
+    }
 
     /* Allowed: open the DRM render node read-write (EGL/GLES2). */
     snprintf(path, sizeof(path), "%s/renderD128", ll_devdri);
@@ -314,6 +347,20 @@ child_landlock(void)
     if (fd >= 0) {
         close(fd);
         return 27;
+    }
+
+    /* Denied: list directories outside the allowlist. */
+    {
+        DIR *d = opendir(ll_config);
+        if (d != NULL) {
+            closedir(d);
+            return 33;
+        }
+        d = opendir(ll_other_profile);
+        if (d != NULL) {
+            closedir(d);
+            return 34;
+        }
     }
 
     return 0;
