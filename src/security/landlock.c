@@ -347,6 +347,16 @@ playos_landlock_apply_ruleset(const struct playos_landlock_paths *p)
     if (landlock_add_path_rule_optional(ruleset_fd, LL_DEV_RO_DIR,
                                         p->etc_dir) != 0)
         goto fail;
+    /* Vulkan loader scans /usr/share/vulkan/icd.d for RADV/Gallium ICD
+     * manifests; libglvnd/EGL scans /usr/share/glvnd for the Mesa EGL
+     * vendor JSON. Both are read-only config trees needed by sandboxed
+     * games using desktop GL/Vulkan. */
+    if (landlock_add_path_rule_optional(ruleset_fd, LL_DEV_RO_DIR,
+                                        p->vulkan_icd_dir) != 0)
+        goto fail;
+    if (landlock_add_path_rule_optional(ruleset_fd, LL_DEV_RO_DIR,
+                                        p->glvnd_dir) != 0)
+        goto fail;
 
     if (syscall(SYS_landlock_restrict_self, ruleset_fd, 0) != 0)
         goto fail;
@@ -424,6 +434,8 @@ playos_security_apply_landlock(const char *game_id, const char *profile_id)
     p.asound_conf = "/etc/asound.conf";
     p.alsa_share  = "/usr/share/alsa";
     p.etc_dir     = "/etc";
+    p.vulkan_icd_dir = "/usr/share/vulkan/icd.d";
+    p.glvnd_dir      = "/usr/share/glvnd";
 
     return playos_landlock_apply_ruleset(&p);
 }

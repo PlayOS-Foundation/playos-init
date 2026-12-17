@@ -174,6 +174,8 @@ static char ll_tmp[80];
 static char ll_devsnd[80];
 static char ll_devdri[80];
 static char ll_other_profile[64];
+static char ll_vulkan[80];
+static char ll_glvnd[80];
 
 static int
 setup_landlock_dirs(void)
@@ -188,6 +190,8 @@ setup_landlock_dirs(void)
     snprintf(ll_devsnd, sizeof(ll_devsnd), "%s/snd", ll_root);
     snprintf(ll_devdri, sizeof(ll_devdri), "%s/dri", ll_root);
     snprintf(ll_other_profile, sizeof(ll_other_profile), "%s/other", ll_root);
+    snprintf(ll_vulkan, sizeof(ll_vulkan), "%s/vulkan-icd", ll_root);
+    snprintf(ll_glvnd, sizeof(ll_glvnd), "%s/glvnd", ll_root);
 
     if (mkdir(ll_root, 0700) != 0)
         return -1;
@@ -206,6 +210,10 @@ setup_landlock_dirs(void)
     if (mkdir(ll_devsnd, 0755) != 0)
         return -1;
     if (mkdir(ll_devdri, 0755) != 0)
+        return -1;
+    if (mkdir(ll_vulkan, 0755) != 0)
+        return -1;
+    if (mkdir(ll_glvnd, 0755) != 0)
         return -1;
 
     /* A file in the game dir (allowed) and one in config (forbidden). */
@@ -231,6 +239,16 @@ setup_landlock_dirs(void)
         close(fd);
         snprintf(path, sizeof(path), "%s/renderD128", ll_devdri);
         fd = open(path, O_WRONLY | O_CREAT, 0660);
+        if (fd < 0)
+            return -1;
+        close(fd);
+        snprintf(path, sizeof(path), "%s/radeon_icd.json", ll_vulkan);
+        fd = open(path, O_WRONLY | O_CREAT, 0644);
+        if (fd < 0)
+            return -1;
+        close(fd);
+        snprintf(path, sizeof(path), "%s/50_mesa.json", ll_glvnd);
+        fd = open(path, O_WRONLY | O_CREAT, 0644);
         if (fd < 0)
             return -1;
         close(fd);
@@ -261,6 +279,8 @@ child_landlock(void)
     p.dev_dri     = ll_devdri;
     p.dev_shm     = "/dev/shm";
     p.asound_conf = NULL;
+    p.vulkan_icd_dir = ll_vulkan;
+    p.glvnd_dir      = ll_glvnd;
 
     rc = playos_landlock_apply_ruleset(&p);
     if (rc == 1)
@@ -324,6 +344,18 @@ child_landlock(void)
     fd = open(path, O_RDWR);
     if (fd < 0)
         return 26;
+    close(fd);
+
+    /* Allowed: read the Vulkan ICD and GLVND EGL vendor JSONs (S55). */
+    snprintf(path, sizeof(path), "%s/radeon_icd.json", ll_vulkan);
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 35;
+    close(fd);
+    snprintf(path, sizeof(path), "%s/50_mesa.json", ll_glvnd);
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 36;
     close(fd);
 
     /* Denied: read from the config dir (not in the allowlist). */
