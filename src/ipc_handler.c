@@ -454,6 +454,7 @@ handle_profile_message(struct playos_init_state *s, int client_fd,
         snprintf(p->name, sizeof(p->name), "%s", name);
         snprintf(p->color, sizeof(p->color), "%s", color);
         p->created_at = (long long)time(NULL);
+        p->last_active_at = 0;
         p->linked_account_id[0] = '\0';
         if (playos_profiles_save(&r, PLAYOS_PROFILE_REGISTRY) != 0) {
             playos_profiles_registry_free(&r);
@@ -653,6 +654,20 @@ handle_profile_message(struct playos_init_state *s, int client_fd,
                 playos_profiles_registry_free(&r);
                 send_profile_error(client_fd, "io");
                 return;
+            }
+        }
+        {
+            long long now = (long long)time(NULL);
+            struct playos_profile *old_p;
+            if (strcmp(r.active, "guest") != 0) {
+                old_p = playos_profiles_find(&r, r.active);
+                if (old_p)
+                    old_p->last_active_at = now;
+            }
+            if (strcmp(id, "guest") != 0) {
+                struct playos_profile *new_p = playos_profiles_find(&r, id);
+                if (new_p)
+                    new_p->last_active_at = now;
             }
         }
         snprintf(r.active, sizeof(r.active), "%s", id);

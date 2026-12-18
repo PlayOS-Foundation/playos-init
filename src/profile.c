@@ -151,6 +151,7 @@ playos_profiles_registry_default(struct playos_profile_registry *r,
     snprintf(p->name, sizeof(p->name), "Player 1");
     snprintf(p->color, sizeof(p->color), "blue");
     p->created_at = now;
+    p->last_active_at = now;
     return 0;
 }
 
@@ -639,13 +640,15 @@ playos_profiles_format_profile(const struct playos_profile *p, char *out,
     if (p->linked_account_id[0]) {
         n = snprintf(out, outsz,
                      "{\"id\":\"%s\",\"name\":\"%s\",\"color\":\"%s\","
-                     "\"created_at\":%lld,\"linked_account_id\":\"%s\"}",
-                     id, name, color, p->created_at, linked);
+                     "\"created_at\":%lld,\"last_active_at\":%lld,"
+                     "\"linked_account_id\":\"%s\"}",
+                     id, name, color, p->created_at, p->last_active_at, linked);
     } else {
         n = snprintf(out, outsz,
                      "{\"id\":\"%s\",\"name\":\"%s\",\"color\":\"%s\","
-                     "\"created_at\":%lld,\"linked_account_id\":null}",
-                     id, name, color, p->created_at);
+                     "\"created_at\":%lld,\"last_active_at\":%lld,"
+                     "\"linked_account_id\":null}",
+                     id, name, color, p->created_at, p->last_active_at);
     }
     if (n < 0 || (size_t)n >= outsz)
         return -1;
@@ -694,6 +697,7 @@ parse_profile_object(const char **pp, struct playos_profile *p)
     const char *q = *pp;
 
     memset(p, 0, sizeof(*p));
+    p->last_active_at = -1; /* absent in older registries -> fallback below */
     q = skip_ws(q);
     if (!q || *q != '{')
         return -1;
@@ -701,6 +705,8 @@ parse_profile_object(const char **pp, struct playos_profile *p)
     q = skip_ws(q);
     if (*q == '}') {
         *pp = q + 1;
+        if (p->last_active_at < 0)
+            p->last_active_at = p->created_at;
         return 0;
     }
     for (;;) {
@@ -725,6 +731,9 @@ parse_profile_object(const char **pp, struct playos_profile *p)
         } else if (strcmp(key, "created_at") == 0) {
             if (parse_json_int(&q, &p->created_at) < 0)
                 return -1;
+        } else if (strcmp(key, "last_active_at") == 0) {
+            if (parse_json_int(&q, &p->last_active_at) < 0)
+                return -1;
         } else if (strcmp(key, "linked_account_id") == 0) {
             if (*q == 'n') {
                 if (strncmp(q, "null", 4) != 0)
@@ -747,6 +756,8 @@ parse_profile_object(const char **pp, struct playos_profile *p)
         }
         if (*q == '}') {
             *pp = q + 1;
+            if (p->last_active_at < 0)
+                p->last_active_at = p->created_at;
             return 0;
         }
         return -1;

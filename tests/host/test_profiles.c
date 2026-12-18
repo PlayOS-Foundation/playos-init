@@ -114,6 +114,7 @@ test_registry_roundtrip(void)
     strcpy(p->name, "Al\"ex\\");
     strcpy(p->color, "teal");
     p->created_at = 1700000100;
+    p->last_active_at = 1700000200;
     strcpy(p->linked_account_id, "acct-42");
     r.next_id = 3;
     CHECK(playos_profiles_save(&r, path) == 0, "registry: save");
@@ -124,8 +125,9 @@ test_registry_roundtrip(void)
     CHECK(playos_profiles_load(&loaded, path) == 0, "registry: load");
     CHECK(loaded.count == 2 && loaded.next_id == 3 &&
           strcmp(loaded.profiles[1].name, "Al\"ex\\") == 0 &&
-          strcmp(loaded.profiles[1].linked_account_id, "acct-42") == 0,
-          "registry: roundtrip preserves escaped name and link");
+          strcmp(loaded.profiles[1].linked_account_id, "acct-42") == 0 &&
+          loaded.profiles[1].last_active_at == 1700000200,
+          "registry: roundtrip preserves escaped name, link and last_active_at");
 
     /* Second save creates .bak of the previous file; corrupt live recovers. */
     strcpy(loaded.profiles[0].name, "Player One");
@@ -171,8 +173,9 @@ test_json_helpers(void)
     CHECK(playos_profiles_registry_default(&r, 10) == 0, "json: default");
     CHECK(playos_profiles_format_list(&r, buf, sizeof(buf)) > 0 &&
           strstr(buf, "\"type\":\"ProfilesReport\"") != NULL &&
-          strstr(buf, "\"id\":\"default\"") != NULL,
-          "json: list report contains profile");
+          strstr(buf, "\"id\":\"default\"") != NULL &&
+          strstr(buf, "\"last_active_at\":") != NULL,
+          "json: list report contains profile with last_active_at");
     playos_profiles_registry_free(&r);
 }
 

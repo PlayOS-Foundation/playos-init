@@ -21,6 +21,7 @@ struct playos_profile {
     char      name[PLAYOS_PROFILE_NAME_LEN];
     char      color[PLAYOS_PROFILE_COLOR_LEN];
     long long created_at;
+    long long last_active_at;  /* last sign-in/active time, 0 = never */
     char      linked_account_id[PLAYOS_PROFILE_LINKED_LEN]; /* empty = null */
 };
 
