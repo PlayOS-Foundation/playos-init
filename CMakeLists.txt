@@ -38,6 +38,7 @@ set(PLAYOS_INIT_SOURCES
     src/version.c
     src/time_sync.c
     src/profile.c
+    src/dev_env.c
     # Sprint 12 security sandbox
     src/security/sandbox.c
     src/security/landlock.c
@@ -67,6 +68,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/security.h
     include/playos-init/time_sync.h
     include/playos-init/profile.h
+    include/playos-init/dev_env.h
 )
 
 # ── Executable ──────────────────────────────────────────────────────
@@ -220,10 +222,20 @@ if(BUILD_TESTS)
     target_compile_options(test_version PRIVATE -Wall -Wextra)
     add_test(NAME version COMMAND test_version)
 
+    # Sprint 62: dev-companion metrics env gating
+    add_executable(test_dev_env
+        tests/host/test_dev_env.c
+        src/dev_env.c
+    )
+    target_include_directories(test_dev_env PRIVATE include)
+    target_compile_options(test_dev_env PRIVATE -Wall -Wextra)
+    add_test(NAME dev_env COMMAND test_dev_env)
+
     # Sprint 21: local user profile registry, migration and guest wipe
     add_executable(test_profiles
         tests/host/test_profiles.c
         src/profile.c
+    src/dev_env.c
     )
     target_include_directories(test_profiles PRIVATE include)
     target_compile_options(test_profiles PRIVATE -Wall -Wextra)

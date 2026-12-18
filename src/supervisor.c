@@ -26,6 +26,7 @@
 #include "playos-init/ipc_handler.h"
 #include "playos-init/update_client.h"
 #include "playos-init/security.h"
+#include "playos-init/dev_env.h"
 #include "ipc.h"
 
 /* ── External logging ────────────────────────────────────────────── */
@@ -1914,6 +1915,8 @@ pid_t playos_supervisor_spawn_game(struct playos_init_state *s,
             setenv("PLAYOS_CACHE_PATH", p, 1);
         }
         setenv("PLAYOS_LAUNCH_TOKEN", s->launch_token, 1);
+        /* Sprint 62: dev images only — allow the optional SDK perf helper. */
+        (void)playos_dev_env_apply_metrics("/etc/playos/devd.enable");
 
         /* Hand the read end of the lifecycle pipe to the game. */
         if (lifecycle_read_fd >= 0) {
