@@ -538,6 +538,15 @@ int main(void)
     assert(applied.active_slot == 'a');
     printf("PASS: update_apply_at rejects bad magic without state change\n");
 
+    /* 13. The write target follows the running root, not a pending next-boot
+     * slot left in boot.json by an applied-but-not-rebooted update. */
+    assert(update_choose_target_slot('a', 'b') == 'a');
+    assert(update_choose_target_slot('b', 'a') == 'b');
+    assert(update_choose_target_slot('a', 'a') == 'b');
+    assert(update_choose_target_slot('b', 'b') == 'a');
+    assert(update_choose_target_slot('a', '\0') == 'b');
+    printf("PASS: inactive slot avoids the running root after pending update\n");
+
     free(bad_sig);
     free(bad);
     free(bundle);

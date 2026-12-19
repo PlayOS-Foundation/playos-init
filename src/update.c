@@ -757,7 +757,9 @@ ensure_efi_ready(const char *boot_json_path, const char *efi_root)
     return access(boot_json_path, R_OK) == 0 ? 0 : -1;
 }
 
-/* Refuse to write the slot that is currently mounted as /. */
+/* True when `device` is the partition currently mounted as /. A device node
+ * may be named differently from the mount source (for example through a
+ * /dev/disk/by-partlabel symlink), so compare block-device identity too. */
 static int
 is_running_root(const char *device)
 {
@@ -772,11 +774,52 @@ is_running_root(const char *device)
         if (sscanf(line, "%255s %255s", src, mnt) == 2 &&
             strcmp(mnt, "/") == 0) {
             fclose(f);
-            return strcmp(src, device) == 0;
+            if (strcmp(src, device) == 0)
+                return 1;
+            struct stat rs, ds;
+            if (stat(src, &rs) == 0 && stat(device, &ds) == 0) {
+                if (S_ISBLK(rs.st_mode) && S_ISBLK(ds.st_mode))
+                    return rs.st_rdev == ds.st_rdev;
+                return rs.st_dev == ds.st_dev && rs.st_ino == ds.st_ino;
+            }
+            char real_src[PATH_MAX], real_dev[PATH_MAX];
+            if (realpath(src, real_src) && realpath(device, real_dev))
+                return strcmp(real_src, real_dev) == 0;
+            return 0;
         }
     }
     fclose(f);
     return 0;
+}
+
+/* Which slot is actually booted right now? boot.json's active_slot names
+ * the target for the *next* boot; after an applied update that has not
+ * rebooted yet, that is the other partition. The safe write target must
+ * never be the running root. Returns 'a', 'b', or 0 when unknown (host
+ * tests / initramfs). */
+static char
+detect_running_slot(void)
+{
+    static const char labels[2][10] = { "playos-a", "playos-b" };
+    static const char slots[2] = { 'a', 'b' };
+
+    for (int i = 0; i < 2; i++) {
+        char dev[128];
+        if (playos_find_partition_by_label(labels[i], dev, sizeof(dev)) == 0 &&
+            is_running_root(dev))
+            return slots[i];
+    }
+    return 0;
+}
+
+/* Target the slot that is not running. Falls back to the slot opposite
+ * boot.json's active slot when the running slot cannot be identified. */
+char
+update_choose_target_slot(char active_slot, char running_slot)
+{
+    char from = (running_slot == 'a' || running_slot == 'b')
+              ? running_slot : active_slot;
+    return (from == 'a') ? 'b' : 'a';
 }
 
 /*
@@ -831,7 +874,20 @@ int update_apply_at_root(const char *path, const char *boot_json_path,
         return UPDATE_ERR_BOOT_AB_REQUIRES_V2;
     }
 
-    char inactive = (bs.active_slot == 'a') ? 'b' : 'a';
+    /* Prefer the running root over boot.json's active slot: applying an
+     * update without rebooting leaves active_slot pointing at the freshly
+     * written slot while the old one is still mounted as /. Writing the
+     * "inactive" slot from boot.json in that state would pick the live
+     * root and be refused below. */
+    char running = detect_running_slot();
+    if (running && running != bs.active_slot) {
+        dprintf(STDERR_FILENO,
+                "playos-init: update: booted slot %c differs from active "
+                "slot %c — targeting slot %c for the next boot\n",
+                running, bs.active_slot,
+                update_choose_target_slot(bs.active_slot, running));
+    }
+    char inactive = update_choose_target_slot(bs.active_slot, running);
     char part_label[16];
     snprintf(part_label, sizeof(part_label), "playos-%c", inactive);
 

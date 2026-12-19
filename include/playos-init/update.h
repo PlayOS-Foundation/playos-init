@@ -87,6 +87,9 @@ int update_verify(const char *path, struct update_info *out);
  * guard serializes concurrent applies.
  */
 int update_apply_at(const char *path, const char *boot_json_path);
+
+/* Pick the slot to write: the one that is not currently booted. */
+char update_choose_target_slot(char active_slot, char running_slot);
 int update_apply_at_root(const char *path, const char *boot_json_path,
                          const char *efi_root, const char *manager_src);
 
