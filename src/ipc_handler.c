@@ -1437,6 +1437,18 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         return 0;
     }
 
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_PAUSE_DOWNLOAD) == 0) {
+        (void)playos_update_download_pause(s);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_STOP_DOWNLOAD) == 0) {
+        (void)playos_update_download_stop(s);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
     /* Helper → init reports (trusted side only; the helper is root). */
     if (playos_update_handle_message(s, &msg)) {
         playos_ipc_message_free(&msg);

@@ -599,6 +599,39 @@ playos_update_download_start(struct playos_init_state *s, const char *url,
     return 0;
 }
 
+int
+playos_update_download_pause(struct playos_init_state *s)
+{
+    if (!s || s->update.phase != PLAYOS_UPDATE_DOWNLOADING)
+        return -1;
+    /* Keep the PID: the reap hook clears it when the helper exits. */
+    if (s->update.pid > 0)
+        kill(s->update.pid, SIGTERM);
+    finish_request(s);
+    playos_log_write(s, "update", "download paused (%s kept)",
+                     s->update.part[0] ? s->update.part : "no partial");
+    return 0;
+}
+
+int
+playos_update_download_stop(struct playos_init_state *s)
+{
+    if (!s)
+        return -1;
+    if (s->update.phase == PLAYOS_UPDATE_DOWNLOADING) {
+        if (s->update.pid > 0)
+            kill(s->update.pid, SIGTERM);
+        finish_request(s);
+    } else if (s->update.phase != PLAYOS_UPDATE_IDLE) {
+        return -1;
+    }
+    if (s->update.part[0])
+        unlink(s->update.part);
+    playos_log_write(s, "update", "download stopped (%s removed)",
+                     s->update.part[0] ? s->update.part : "no partial");
+    return 0;
+}
+
 /* ── Messages from the helper ───────────────────────────────────────── */
 
 /* Verify the raw manifest signature and parse the signed bytes. */

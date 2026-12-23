@@ -29,6 +29,13 @@ int  playos_update_download_start(struct playos_init_state *s, const char *url,
                                   const char *sha256, long long size,
                                   const char *version);
 
+/* Pause the active download: stop the helper but keep the .part so a later
+ * playos_update_download_start() with the cached version resumes it. */
+int  playos_update_download_pause(struct playos_init_state *s);
+
+/* Stop the active/paused download and discard its .part. */
+int  playos_update_download_stop(struct playos_init_state *s);
+
 /* Route a helper message (UpdateFetch*). Returns 1 when it was one of ours. */
 int  playos_update_handle_message(struct playos_init_state *s,
                                   const struct playos_ipc_message *msg);

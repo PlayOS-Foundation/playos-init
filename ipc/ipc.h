@@ -102,6 +102,8 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_APPLY_UPDATE_ERROR "ApplyUpdateError"
 #define PLAYOS_IPC_TYPE_CHECK_FOR_UPDATE   "CheckForUpdate"
 #define PLAYOS_IPC_TYPE_START_DOWNLOAD     "StartDownload"
+#define PLAYOS_IPC_TYPE_PAUSE_DOWNLOAD     "PauseDownload"
+#define PLAYOS_IPC_TYPE_STOP_DOWNLOAD      "StopDownload"
 /* init → shell (async events) */
 #define PLAYOS_IPC_TYPE_UPDATE_PROGRESS    "UpdateProgress"
 #define PLAYOS_IPC_TYPE_UPDATE_CHECK_RESULT "UpdateCheckResult"
