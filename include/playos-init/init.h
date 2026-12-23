@@ -158,8 +158,10 @@ struct playos_update_state {
     int       phase;            /* enum playos_update_phase */
     pid_t     pid;              /* helper, 0 when none */
     int       exited;           /* helper reaped; awaiting a late message */
+    int       check_attempts;   /* helper runs started for this check */
     long long request_id;
     long long deadline_ms;      /* monotonic; the helper is killed past this */
+    long long retry_ms;         /* monotonic; next check attempt, 0 = none */
     char      url[512];
     char      manifest[256];    /* .part paths while fetching */
     char      sig[288];         /* manifest path + ".sig" */

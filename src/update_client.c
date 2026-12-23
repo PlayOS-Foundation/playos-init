@@ -27,6 +27,7 @@
 #include "playos-init/update_client.h"
 #include "playos-init/update.h"
 #include "playos-init/update_key.h"
+#include "playos-init/update_policy.h"
 #include "playos-init/security.h"
 #include "playos-init/boot_slot.h"
 #include "playos-init/sha256.h"
@@ -327,6 +328,7 @@ finish_request(struct playos_init_state *s)
     s->update.phase = PLAYOS_UPDATE_IDLE;
     s->update.exited = 0;
     s->update.deadline_ms = 0;
+    s->update.retry_ms = 0;
 }
 
 /* Stop a helper that has not reported yet. */
@@ -458,12 +460,37 @@ helper_argv(const char *mode, const char *url, const char *a1, const char *a2,
 
 /* ── Check ──────────────────────────────────────────────────────────── */
 
+/* Start one child for the check URL already stored in s->update.url. */
+static int
+start_check_attempt(struct playos_init_state *s)
+{
+    char idbuf[32];
+    char *argv[20];
+
+    remove_partials(s);
+    s->update.request_id++;
+    s->update.check_attempts++;
+    s->update.retry_ms = 0;
+    snprintf(s->update.manifest, sizeof(s->update.manifest),
+             "%s/.manifest.%lld", UPDATE_DIR, s->update.request_id);
+    snprintf(s->update.sig, sizeof(s->update.sig), "%s.sig",
+             s->update.manifest);
+
+    helper_argv("check", s->update.url, s->update.manifest, s->update.sig,
+                NULL, NULL, s->update.request_id, argv, idbuf);
+    if (spawn_helper(s, argv) < 0)
+        return -1;
+
+    s->update.phase = PLAYOS_UPDATE_CHECKING;
+    playos_log_write(s, "update", "check started (attempt %d) for %s",
+                     s->update.check_attempts, s->update.url);
+    return 0;
+}
+
 int
 playos_update_check_start(struct playos_init_state *s, const char *url)
 {
     const char *reason = NULL;
-    char idbuf[32];
-    char *argv[20];
     char resolved[512];
 
     if (s->update.phase != PLAYOS_UPDATE_IDLE)
@@ -474,24 +501,13 @@ playos_update_check_start(struct playos_init_state *s, const char *url)
         return -1;
     }
 
-    remove_partials(s);
-    s->update.request_id++;
     snprintf(s->update.url, sizeof(s->update.url), "%s", resolved);
-    snprintf(s->update.manifest, sizeof(s->update.manifest),
-             "%s/.manifest.%lld", UPDATE_DIR, s->update.request_id);
-    snprintf(s->update.sig, sizeof(s->update.sig), "%s.sig",
-             s->update.manifest);
-
-    helper_argv("check", s->update.url, s->update.manifest, s->update.sig,
-                NULL, NULL, s->update.request_id, argv, idbuf);
-    if (spawn_helper(s, argv) < 0) {
+    s->update.check_attempts = 0;
+    if (start_check_attempt(s) < 0) {
         emit_check_result(s, "error", "", 0, "internal");
         s->update.deadline_ms = 0;
         return -1;
     }
-
-    s->update.phase = PLAYOS_UPDATE_CHECKING;
-    playos_log_write(s, "update", "check started for %s", s->update.url);
     return 0;
 }
 
@@ -754,9 +770,20 @@ handle_fetch_error(struct playos_init_state *s, const char *json)
     (void)json_str(json, "reason", reason, sizeof(reason));
 
     if (s->update.phase == PLAYOS_UPDATE_CHECKING) {
+        if (playos_update_check_should_retry(reason,
+                                             s->update.check_attempts)) {
+            playos_log_write(s, "update",
+                             "check attempt %d failed (%s); retrying",
+                             s->update.check_attempts, reason);
+            remove_partials(s);
+            s->update.deadline_ms = 0;
+            s->update.exited = 0;
+            s->update.retry_ms =
+                mono_ms() + PLAYOS_UPDATE_CHECK_RETRY_DELAY_MS;
+            return;
+        }
         emit_check_result(s, "error", "", 0,
-                          strcmp(reason, "tls_failed") == 0
-                              ? "tls_failed" : "manifest_fetch_failed");
+                          playos_update_check_result_reason(reason));
     } else if (s->update.phase == PLAYOS_UPDATE_DOWNLOADING) {
         emit_error(s, "download",
                    strcmp(reason, "tls_failed") == 0 ? "tls_failed"
@@ -822,6 +849,13 @@ playos_update_child_exited(struct playos_init_state *s, pid_t pid,
     if (s->update.phase == PLAYOS_UPDATE_IDLE)
         return 1;
 
+    /* A retry is armed; the next attempt starts once the retry deadline
+     * passes and the helper PID is clear. */
+    if (s->update.retry_ms != 0) {
+        s->update.exited = 0;
+        return 1;
+    }
+
     s->update.exited = 1;
     /* The helper reports before it exits, so a message may still be sitting
      * in the socket. Give it a moment before calling this a failure. */
@@ -836,10 +870,24 @@ playos_update_tick(struct playos_init_state *s)
 {
     long long now;
 
-    if (s->update.phase == PLAYOS_UPDATE_IDLE || s->update.deadline_ms == 0)
+    if (s->update.phase == PLAYOS_UPDATE_IDLE)
         return;
 
     now = mono_ms();
+    if (s->update.phase == PLAYOS_UPDATE_CHECKING &&
+        s->update.retry_ms != 0) {
+        if (now < s->update.retry_ms)
+            return;
+        if (s->update.pid > 0)
+            return; /* old helper has not been reaped yet */
+        if (start_check_attempt(s) < 0) {
+            emit_check_result(s, "error", "", 0, "internal");
+            finish_request(s);
+        }
+        return;
+    }
+    if (s->update.deadline_ms == 0)
+        return;
     if (now < s->update.deadline_ms)
         return;
 

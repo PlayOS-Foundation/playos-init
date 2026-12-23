@@ -35,6 +35,7 @@ set(PLAYOS_INIT_SOURCES
     src/boot_media.c
     src/update.c
     src/update_client.c
+    src/update_policy.c
     src/version.c
     src/time_sync.c
     src/profile.c
@@ -221,6 +222,15 @@ if(BUILD_TESTS)
     target_include_directories(test_version PRIVATE include)
     target_compile_options(test_version PRIVATE -Wall -Wextra)
     add_test(NAME version COMMAND test_version)
+
+    # S23.3: helper error reason mapping and check retry policy
+    add_executable(test_update_policy
+        tests/host/test_update_policy.c
+        src/update_policy.c
+    )
+    target_include_directories(test_update_policy PRIVATE include)
+    target_compile_options(test_update_policy PRIVATE -Wall -Wextra)
+    add_test(NAME update_policy COMMAND test_update_policy)
 
     # Sprint 62: dev-companion metrics env gating
     add_executable(test_dev_env
