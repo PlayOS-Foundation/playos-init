@@ -69,6 +69,12 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_ACTIVE_PROFILE_CHANGED   "ActiveProfileChanged"
 #define PLAYOS_IPC_TYPE_PROFILE_ERROR            "ProfileError"
 
+/* ── PlayOSUniverse account daemon (Sprint 25) ───────────────── */
+/* daemon -> init: update profiles.json linked_account_id */
+#define PLAYOS_IPC_TYPE_ACCOUNT_LINK_CHANGED      "AccountLinkChanged"
+/* init -> daemon: bind a per-game socketpair fd (SCM_RIGHTS) */
+#define PLAYOS_IPC_TYPE_ACCOUNT_GAME_BIND         "AccountGameBind"
+
 /* ── Compositor control (Sprint 7) ─────────────────────────── */
 /* init → compositor */
 #define PLAYOS_IPC_TYPE_SET_EXPECTED_GAME    "SetExpectedGame"

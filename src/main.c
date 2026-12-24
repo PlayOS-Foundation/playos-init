@@ -506,6 +506,9 @@ int main(void)
          * marker and binary, so production takes the same path as before. */
         if (!s->install_mode)
             playos_supervisor_spawn_devd(s);
+        /* Sprint 25: identity/account daemon (normal operation only). */
+        if (!s->install_mode)
+            playos_supervisor_spawn_account(s);
     }
 
     /* Stage 3: Set up IPC sockets */

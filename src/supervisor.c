@@ -18,6 +18,8 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 #include "playos-init/init.h"
 #include "playos-init/supervisor.h"
@@ -471,6 +473,14 @@ void playos_supervisor_reap_children(struct playos_init_state *s)
                 signal_num = WTERMSIG(wstatus);
 
             playos_supervisor_devd_exited(s, exit_code, signal_num);
+        } else if (pid == s->account_pid) {
+            int exit_code = -1;
+            int signal_num = 0;
+            if (WIFEXITED(wstatus))
+                exit_code = WEXITSTATUS(wstatus);
+            if (WIFSIGNALED(wstatus))
+                signal_num = WTERMSIG(wstatus);
+            playos_supervisor_account_exited(s, exit_code, signal_num);
         } else if (pid == s->ssh_pid) {
             /* SSH bring-up exited (Sprint 11.6) */
             int exit_code = -1;
@@ -1622,6 +1632,71 @@ void playos_supervisor_spawn_devd(struct playos_init_state *s)
     spawn_devd(s);
 }
 
+/* ── PlayOSUniverse account daemon (Sprint 25) ──────────────────── */
+
+static void spawn_account(struct playos_init_state *s)
+{
+    const char *path = "/usr/sbin/playos-account";
+
+    if (access(path, X_OK) != 0)
+        return;
+
+    playos_log_write(s, "sup", "spawning account daemon: %s", path);
+    pid_t pid = fork();
+    if (pid < 0) {
+        playos_log_write(s, "sup", "account fork failed: %s", strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        child_log_redirect("/data/log/account-stderr.log");
+        execl(path, path, (char *)NULL);
+        dprintf(STDERR_FILENO, "playos-init: account exec failed: %s\n",
+                strerror(errno));
+        _exit(127);
+    }
+    s->account_pid = pid;
+    playos_log_write(s, "sup", "account daemon launched (PID %d)", pid);
+}
+
+static int account_should_restart(struct playos_init_state *s)
+{
+    time_t now = time(NULL);
+    struct playos_restart_info *r = &s->account_restarts;
+    if (now - r->window_start > PLAYOS_ACCOUNT_WINDOW_S) {
+        r->count = 0;
+        r->window_start = now;
+    }
+    r->count++;
+    return (r->count <= PLAYOS_ACCOUNT_MAX_RESTARTS);
+}
+
+void playos_supervisor_account_exited(struct playos_init_state *s,
+                                      int exit_code, int signal_num)
+{
+    s->account_restarts.last_exit_code = exit_code;
+    s->account_restarts.last_signal = signal_num;
+    playos_log_write(s, "sup",
+                     "account daemon PID %d exited: code=%d signal=%d",
+                     s->account_pid, exit_code, signal_num);
+    s->account_pid = 0;
+    if (account_should_restart(s)) {
+        playos_log_write(s, "sup",
+                         "restarting account daemon in %d ms (attempt %d)",
+                         PLAYOS_ACCOUNT_RESTART_DELAY_MS,
+                         s->account_restarts.count);
+        usleep(PLAYOS_ACCOUNT_RESTART_DELAY_MS * 1000);
+        spawn_account(s);
+    } else {
+        playos_log_write(s, "sup",
+                         "account daemon restart limit exceeded — continuing without it");
+    }
+}
+
+void playos_supervisor_spawn_account(struct playos_init_state *s)
+{
+    spawn_account(s);
+}
+
 /* ── Game manifest helpers ──────────────────────────────────────── */
 
 /*
@@ -1786,6 +1861,71 @@ pid_t playos_supervisor_launch_game(struct playos_init_state *s,
     return pid;
 }
 
+/* Bind a game's socketpair end to the account daemon via AccountGameBind
+ * (SCM_RIGHTS). Best-effort: a missing daemon never blocks launch. */
+static int account_bind_game(struct playos_init_state *s, const char *game_id,
+                             const char *profile_id, pid_t game_pid,
+                             int daemon_fd)
+{
+    (void)s;
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    if (fd < 0) return -1;
+    struct timeval tv = { 1, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "/run/playos/account.sock");
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
+    }
+    char json[512];
+    int jlen = snprintf(json, sizeof(json),
+        "{\"v\":1,\"type\":\"AccountGameBind\",\"pid\":%d,"
+        "\"game_id\":\"%s\",\"profile_id\":\"%s\"}",
+        (int)game_pid, game_id, profile_id && profile_id[0] ? profile_id : "default");
+    if (jlen <= 0 || (size_t)jlen >= sizeof(json)) {
+        close(fd);
+        return -1;
+    }
+    size_t total = 8 + (size_t)jlen;
+    unsigned char *buf = malloc(total);
+    if (!buf) { close(fd); return -1; }
+    uint32_t magic = PLAYOS_IPC_MAGIC, len = (uint32_t)jlen;
+    memcpy(buf, &magic, 4);
+    memcpy(buf + 4, &len, 4);
+    memcpy(buf + 8, json, (size_t)jlen);
+    struct iovec iov = { .iov_base = buf, .iov_len = total };
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    memset(cbuf, 0, sizeof(cbuf));
+    struct msghdr mh;
+    memset(&mh, 0, sizeof(mh));
+    mh.msg_iov = &iov;
+    mh.msg_iovlen = 1;
+    mh.msg_control = cbuf;
+    mh.msg_controllen = sizeof(cbuf);
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &daemon_fd, sizeof(int));
+    int rc = -1;
+    if (sendmsg(fd, &mh, 0) >= 0) {
+        char reply[1024];
+        ssize_t n = recv(fd, reply, sizeof(reply) - 1, 0);
+        if (n > 8) {
+            reply[n] = '\0';
+            if (strstr(reply + 8, "\"ok\":true"))
+                rc = 0;
+        }
+    }
+    free(buf);
+    close(fd);
+    return rc;
+}
+
 pid_t playos_supervisor_spawn_game(struct playos_init_state *s,
                                     const char *game_id,
                                     const char *manifest_path)
@@ -1879,12 +2019,20 @@ pid_t playos_supervisor_spawn_game(struct playos_init_state *s,
         lifecycle_write_fd = -1;
     }
 
+    int account_sv[2] = { -1, -1 };
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, account_sv) != 0) {
+        account_sv[0] = -1;
+        account_sv[1] = -1;
+    }
+
     pid_t pid = fork();
     if (pid < 0) {
         if (lifecycle_read_fd >= 0)
             close(lifecycle_read_fd);
         if (lifecycle_write_fd >= 0)
             close(lifecycle_write_fd);
+        if (account_sv[0] >= 0) close(account_sv[0]);
+        if (account_sv[1] >= 0) close(account_sv[1]);
         playos_log_write(s, "sup", "game fork failed: %s", strerror(errno));
         return -1;
     }
@@ -1926,6 +2074,19 @@ pid_t playos_supervisor_spawn_game(struct playos_init_state *s,
         }
         if (lifecycle_write_fd >= 0)
             close(lifecycle_write_fd);
+
+        /* Sprint 25: inherited account socketpair (daemon binds the other
+         * end via SCM_RIGHTS; the game gets this end as PLAYOS_ACCOUNT_FD). */
+        if (account_sv[0] >= 0) {
+            int fflags = fcntl(account_sv[0], F_GETFD, 0);
+            if (fflags >= 0)
+                fcntl(account_sv[0], F_SETFD, fflags & ~FD_CLOEXEC);
+            char fd_str[16];
+            snprintf(fd_str, sizeof(fd_str), "%d", account_sv[0]);
+            setenv("PLAYOS_ACCOUNT_FD", fd_str, 1);
+            if (account_sv[1] >= 0)
+                close(account_sv[1]);
+        }
 
         /* Persist the game's stdout/stderr to the data partition so a
          * crash, assertion, or loader error is visible on the USB. This
@@ -1993,6 +2154,17 @@ pid_t playos_supervisor_spawn_game(struct playos_init_state *s,
     if (lifecycle_read_fd >= 0)
         close(lifecycle_read_fd);
     s->lifecycle_write_fd = lifecycle_write_fd;
+
+    if (account_sv[0] >= 0)
+        close(account_sv[0]);
+    if (account_sv[1] >= 0) {
+        const char *ap = s->profile_id[0] ? s->profile_id : "default";
+        if (account_bind_game(s, game_id, ap, pid, account_sv[1]) != 0)
+            playos_log_write(s, "sup",
+                             "WARN: account bind failed for %s (continuing)",
+                             game_id);
+        close(account_sv[1]);
+    }
 
     s->game_pid = pid;
     s->game_state = GAME_RUNNING;

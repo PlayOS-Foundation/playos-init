@@ -571,6 +571,13 @@ handle_profile_message(struct playos_init_state *s, int client_fd,
             send_profile_error(client_fd, "not_found");
             return;
         }
+        {
+            /* Sprint 25: deleting a profile always removes its sealed
+             * account credentials, even when saves/cache are kept. */
+            char auth_path[256];
+            snprintf(auth_path, sizeof(auth_path), "/data/profiles/%s/auth", id);
+            (void)rmtree(auth_path);
+        }
         if (delete_data &&
             playos_profiles_delete_dir(PLAYOS_PROFILE_ROOT, id) != 0) {
             playos_profiles_registry_free(&r);
@@ -691,6 +698,87 @@ handle_profile_message(struct playos_init_state *s, int client_fd,
     }
 }
 
+static int
+account_id_valid(const char *id)
+{
+    size_t n = id ? strlen(id) : 0;
+    if (n == 0 || n > 64) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = id[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
+}
+
+static void
+send_account_link_reply(struct playos_init_state *s, int client_fd,
+                        int ok, const char *error)
+{
+    char json[256];
+    int len;
+    if (ok) {
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"ok\":true}",
+                       PLAYOS_IPC_PROTOCOL_VERSION,
+                       PLAYOS_IPC_TYPE_ACCOUNT_LINK_CHANGED);
+    } else {
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"ok\":false,\"error\":\"%s\"}",
+                       PLAYOS_IPC_PROTOCOL_VERSION,
+                       PLAYOS_IPC_TYPE_ACCOUNT_LINK_CHANGED,
+                       error ? error : "io");
+    }
+    if (len > 0 && (size_t)len < sizeof(json))
+        send_raw_json(client_fd, json, (size_t)len);
+    (void)s;
+}
+
+static void
+handle_account_link_changed(struct playos_init_state *s, int client_fd,
+                            const struct playos_ipc_message *msg)
+{
+    char profile_id[128] = {0}, account_id[128] = {0};
+    struct playos_profile_registry r;
+
+    if (playos_profiles_json_get_string(msg->json_raw, "profile_id",
+                                        profile_id, sizeof(profile_id)) != 0 ||
+        !playos_profile_id_valid(profile_id)) {
+        send_account_link_reply(s, client_fd, 0, "bad_profile");
+        return;
+    }
+    if (playos_profiles_json_get_string(msg->json_raw, "account_id",
+                                        account_id, sizeof(account_id)) != 0) {
+        account_id[0] = '\0';
+    }
+    if (account_id[0] && !account_id_valid(account_id)) {
+        send_account_link_reply(s, client_fd, 0, "bad_account");
+        return;
+    }
+    if (profile_registry_load(s, &r) != 0) {
+        send_account_link_reply(s, client_fd, 0, "io");
+        return;
+    }
+    struct playos_profile *p = playos_profiles_find(&r, profile_id);
+    if (!p) {
+        playos_profiles_registry_free(&r);
+        send_account_link_reply(s, client_fd, 0, "bad_profile");
+        return;
+    }
+    snprintf(p->linked_account_id, sizeof(p->linked_account_id), "%s",
+             account_id);
+    if (playos_profiles_save(&r, PLAYOS_PROFILE_REGISTRY) != 0) {
+        playos_profiles_registry_free(&r);
+        send_account_link_reply(s, client_fd, 0, "io");
+        return;
+    }
+    playos_profiles_registry_free(&r);
+    playos_log_write(s, "account", "profile %s linked_account_id=%s",
+                     profile_id, account_id[0] ? "set" : "cleared");
+    send_account_link_reply(s, client_fd, 1, NULL);
+}
+
 static int handle_message(struct playos_init_state *s, int client_fd,
                           const char *raw_body, size_t body_len)
 {
@@ -744,6 +832,13 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         strcmp(msg.type, PLAYOS_IPC_TYPE_DELETE_PROFILE) == 0 ||
         strcmp(msg.type, PLAYOS_IPC_TYPE_SET_ACTIVE_PROFILE) == 0) {
         handle_profile_message(s, client_fd, &msg);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    /* ── PlayOSUniverse account link (Sprint 25) ─────────────── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_ACCOUNT_LINK_CHANGED) == 0) {
+        handle_account_link_changed(s, client_fd, &msg);
         playos_ipc_message_free(&msg);
         return 0;
     }

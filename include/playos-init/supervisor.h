@@ -120,6 +120,14 @@ void playos_supervisor_spawn_devd(struct playos_init_state *s);
 void playos_supervisor_devd_exited(struct playos_init_state *s,
                                    int exit_code, int signal);
 
+/* Start the PlayOSUniverse account daemon (Sprint 25). No-op when the
+ * binary is absent. */
+void playos_supervisor_spawn_account(struct playos_init_state *s);
+
+/* Handle account daemon exit. Restarts within the bounded window. */
+void playos_supervisor_account_exited(struct playos_init_state *s,
+                                      int exit_code, int signal);
+
 /* Enter recovery mode (legacy: halts the system with a console banner) */
 void playos_enter_recovery(struct playos_init_state *state, const char *reason);
 

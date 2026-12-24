@@ -31,6 +31,9 @@
 #define PLAYOS_DEVD_MAX_RESTARTS          5
 #define PLAYOS_DEVD_WINDOW_S              300
 #define PLAYOS_DEVD_RESTART_DELAY_MS      1000
+#define PLAYOS_ACCOUNT_MAX_RESTARTS       5
+#define PLAYOS_ACCOUNT_WINDOW_S           300
+#define PLAYOS_ACCOUNT_RESTART_DELAY_MS   500
 #define PLAYOS_GAME_EXIT_TIMEOUT_MS     2000
 #define PLAYOS_GAME_PAUSE_TIMEOUT_MS    500
 #define PLAYOS_LOG_RING_SIZE            (64 * 1024)
@@ -222,6 +225,10 @@ struct playos_init_state {
     /* Dev companion (Sprint 30, dev images only) */
     pid_t                     devd_pid;
     struct playos_restart_info devd_restarts;
+
+    /* PlayOSUniverse account daemon (Sprint 25) */
+    pid_t                     account_pid;
+    struct playos_restart_info account_restarts;
 
     /* Game supervision */
     pid_t               game_pid;
