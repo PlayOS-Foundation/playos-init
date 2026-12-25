@@ -36,6 +36,7 @@ void playos_init_state_init(struct playos_init_state *s)
     s->recovery_mode = 0;
     s->recovery_ui_pid = -1;
     snprintf(s->profile_id, sizeof(s->profile_id), "default");
+    snprintf(s->device_profile_id, sizeof(s->device_profile_id), "generic");
     s->active_profile = 0;
     s->thermal_state = 0;
     s->thermal_critical_since_ms = 0;

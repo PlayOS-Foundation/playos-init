@@ -243,6 +243,12 @@ struct playos_init_state {
     /* Local user profiles (Sprint 21) */
     char                profile_id[33];       /* active profile id ("default", "uN", "guest") */
 
+    /* Device profile identity (Sprint 88) */
+    int                 device_profile_valid;   /* 1 = installed v1 profile parsed */
+    int                 device_profile_schema;  /* 1 or 0 (fallback) */
+    char                device_profile_id[32];  /* profile id or "generic" */
+    char                device_profile_hash[65];/* sha256 hex or "" */
+
     /* Power / thermal (Sprint 9) */
     int                 active_profile;       /* PLAYOS_PERF_PROFILE_* */
     int                 thermal_state;        /* PLAYOS_THERMAL_STATE_* */

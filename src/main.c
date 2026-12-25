@@ -33,6 +33,7 @@
 #include "playos-init/supervisor.h"
 #include "playos-init/ipc_handler.h"
 #include "playos-init/thermal.h"
+#include "playos-init/device_profile.h"
 #include "playos-init/recovery.h"
 #include "playos-init/time_sync.h"
 #include "playos-init/update_client.h"
@@ -522,6 +523,9 @@ int main(void)
     /* Stage 3b: Thermal thresholds + EPP profile sync (Sprint 9) */
     playos_boot_mark("/data mount done");
     playos_thermal_init(s);
+
+    /* Sprint 88: installed device profile identity + hash for boot log/status */
+    playos_device_profile_init(s);
 
     /* Sprint 16 / T5: bring up Wi-Fi once /data exists — the profiles live
      * there. No-op on a live/install/recovery boot or without a radio. */

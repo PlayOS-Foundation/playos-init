@@ -34,6 +34,7 @@ set(PLAYOS_INIT_SOURCES
     src/audio_debug.c
     src/thermal.c
     src/perf_profile.c
+    src/device_profile.c
     src/hwmon_names.c
     src/recovery.c
     src/sha256.c
@@ -69,6 +70,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/shutdown.h
     include/playos-init/thermal.h
     include/playos-init/perf_profile.h
+    include/playos-init/device_profile.h
     include/playos-init/recovery.h
     include/playos-init/boot_slot.h
     include/playos-init/boot_media.h
@@ -182,6 +184,16 @@ if(BUILD_TESTS)
     target_include_directories(test_perf_profile PRIVATE include)
     target_compile_options(test_perf_profile PRIVATE -Wall -Wextra)
     add_test(NAME perf_profile COMMAND test_perf_profile)
+
+    # Sprint 88: device profile identity/hash reader + fallback
+    add_executable(test_device_profile
+        tests/host/test_device_profile.c
+        src/device_profile.c
+        src/sha256.c
+    )
+    target_include_directories(test_device_profile PRIVATE include)
+    target_compile_options(test_device_profile PRIVATE -Wall -Wextra)
+    add_test(NAME device_profile COMMAND test_device_profile)
 
     # Sprint 47: SNTP maths and the status field list (ADR-0017)
     add_executable(test_time_sync

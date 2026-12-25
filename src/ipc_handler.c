@@ -64,6 +64,9 @@ static int build_status_json(char *buf, size_t size,
         "\"game_pid\":%d,"
         "\"game_id\":\"%s\","
         "\"profile_id\":\"%s\","
+        "\"device_profile\":\"%s\","
+        "\"device_profile_schema\":%d,"
+        "\"device_profile_hash\":\"%s\","
         "\"boot_stage\":%d,"
         "\"recovery\":%d}",
         PLAYOS_IPC_PROTOCOL_VERSION,
@@ -73,6 +76,9 @@ static int build_status_json(char *buf, size_t size,
         s->game_pid,
         s->game_id ? s->game_id : "",
         s->profile_id[0] ? s->profile_id : "default",
+        s->device_profile_id[0] ? s->device_profile_id : "generic",
+        s->device_profile_schema,
+        s->device_profile_hash,
         (int)s->boot_stage,
         s->recovery_mode);
 }
@@ -845,7 +851,7 @@ static int handle_message(struct playos_init_state *s, int client_fd,
 
     /* ── QueryStatus ─────────────────────────────────────────── */
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_QUERY_STATUS) == 0) {
-        char status_json[768];
+        char status_json[2048];
         int status_len = build_status_json(status_json, sizeof(status_json), s);
 
         if (status_len < 0 || (size_t)status_len >= sizeof(status_json)) {
