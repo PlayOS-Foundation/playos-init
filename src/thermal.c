@@ -26,6 +26,7 @@
 #include "playos-init/shutdown.h"
 #include "playos-init/ipc_handler.h"
 #include "playos-init/hwmon_names.h"
+#include "playos-init/perf_profile.h"
 
 /* IPC framing/type constants (bundled from playos-runtime) */
 #include "ipc.h"
@@ -205,19 +206,42 @@ static int read_hwmon_cpu_temp(void)
     return result;
 }
 
-/* ── EPP writer ──────────────────────────────────────────────────── */
+/* ── EPP / platform_profile writers ─────────────────────────────── */
 
-static const char *epp_wire_name(int profile)
+#define PLATFORM_PROFILE_PATH "/sys/firmware/acpi/platform_profile"
+
+/*
+ * Write the firmware platform_profile when the ACPI interface exists.
+ * Best-effort: returns "applied", "absent" or "write_failed" for logging.
+ * QEMU/Intel and other non-ASUS targets have no platform_profile node.
+ */
+static const char *write_platform_profile(int profile)
 {
-    switch (profile) {
-    case PLAYOS_PERF_PROFILE_POWER_SAVE:
-        return "power";
-    case PLAYOS_PERF_PROFILE_PERFORMANCE:
-        return "performance";
-    case PLAYOS_PERF_PROFILE_BALANCED:
-    default:
-        return "balance_performance";
-    }
+    const char *want = playos__perf_profile_platform_name(profile);
+
+    if (access(PLATFORM_PROFILE_PATH, F_OK) != 0)
+        return "absent";
+
+    FILE *f = fopen(PLATFORM_PROFILE_PATH, "w");
+    if (!f)
+        return "write_failed";
+
+    int ok = fputs(want, f) >= 0;
+    if (fclose(f) != 0)
+        ok = 0;
+    return ok ? "applied" : "write_failed";
+}
+
+/*
+ * Read the firmware platform_profile and map it to a profile enum.
+ * Returns -1 when the node is absent or the value is unknown.
+ */
+static int read_current_platform_profile(void)
+{
+    char value[32] = {0};
+    if (read_str_file(PLATFORM_PROFILE_PATH, value, sizeof(value)) < 0)
+        return -1;
+    return playos__perf_profile_from_platform(value);
 }
 
 /*
@@ -226,7 +250,7 @@ static const char *epp_wire_name(int profile)
  */
 static int write_epp_profile(int profile)
 {
-    const char *epp = epp_wire_name(profile);
+    const char *epp = playos__perf_profile_epp_name(profile);
     DIR *dir = opendir("/sys/devices/system/cpu");
     if (!dir)
         return -1;
@@ -356,18 +380,25 @@ void playos_thermal_init(struct playos_init_state *s)
 
     /* Apply the safe Balanced default at boot instead of inheriting the
      * kernel's default EPP (which is "performance" under Active/EPP). */
+    const char *platform_state = "absent";
     if (access("/sys", F_OK) == 0) {
-        if (write_epp_profile(PLAYOS_PERF_PROFILE_BALANCED) == 0)
+        platform_state = write_platform_profile(PLAYOS_PERF_PROFILE_BALANCED);
+        if (write_epp_profile(PLAYOS_PERF_PROFILE_BALANCED) == 0) {
             s->active_profile = PLAYOS_PERF_PROFILE_BALANCED;
-        else
-            s->active_profile = read_current_epp_profile();
+        } else {
+            int from_platform = read_current_platform_profile();
+            if (from_platform >= 0)
+                s->active_profile = from_platform;
+            else
+                s->active_profile = read_current_epp_profile();
+        }
     }
 
     s->thermal_initialized = 1;
 
     playos_log_write(s, "thermal",
-                     "initialized (warm=%dC hot=%dC critical=%dC profile=%d)",
-                     warm_c, hot_c, critical_c, s->active_profile);
+                     "initialized (warm=%dC hot=%dC critical=%dC profile=%d platform_profile=%s)",
+                     warm_c, hot_c, critical_c, s->active_profile, platform_state);
 }
 
 void playos_thermal_tick(struct playos_init_state *s)
@@ -468,14 +499,20 @@ int playos_thermal_request_profile(struct playos_init_state *s, int profile)
         return PLAYOS_THERMAL_REQ_DENIED;
     }
 
-    if (access("/sys", F_OK) == 0 && write_epp_profile(profile) != 0) {
-        playos_log_write(s, "thermal", "EPP write failed for profile %d",
-                         profile);
-        return PLAYOS_THERMAL_REQ_EPP_FAIL;
+    const char *platform_state = "absent";
+    if (access("/sys", F_OK) == 0) {
+        platform_state = write_platform_profile(profile);
+        if (write_epp_profile(profile) != 0) {
+            playos_log_write(s, "thermal", "EPP write failed for profile %d",
+                             profile);
+            return PLAYOS_THERMAL_REQ_EPP_FAIL;
+        }
     }
 
     s->active_profile = profile;
-    playos_log_write(s, "thermal", "active performance profile -> %d", profile);
+    playos_log_write(s, "thermal",
+                     "active performance profile -> %d (platform_profile=%s)",
+                     profile, platform_state);
 
     char extra[64];
     snprintf(extra, sizeof(extra), "\"profile\":%d", profile);
