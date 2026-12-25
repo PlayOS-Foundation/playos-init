@@ -15,6 +15,11 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+set(PLAYOS_STORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../playos-runtime/src"
+    CACHE PATH "Path to playos-runtime shared store source")
+set(PLAYOS_STORE_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../playos-runtime/include"
+    CACHE PATH "Path to playos-runtime include directory")
+
 # ── Source files ────────────────────────────────────────────────────
 
 set(PLAYOS_INIT_SOURCES
@@ -52,6 +57,7 @@ set(PLAYOS_INIT_SOURCES
     ipc/ipc_server.c
     ipc/ipc_client.c
     ipc/lifecycle_fd.c
+    ${PLAYOS_STORE_DIR}/store.c
 )
 
 set(PLAYOS_INIT_HEADERS
@@ -75,7 +81,7 @@ set(PLAYOS_INIT_HEADERS
 # ── Executable ──────────────────────────────────────────────────────
 
 add_executable(playos-init ${PLAYOS_INIT_SOURCES} ${PLAYOS_INIT_HEADERS})
-target_include_directories(playos-init PRIVATE include ipc)
+target_include_directories(playos-init PRIVATE include ipc ${PLAYOS_STORE_INCLUDE_DIR})
 
 # ── Compositor placeholder ─────────────────────────────────────────
 
@@ -246,8 +252,9 @@ if(BUILD_TESTS)
         tests/host/test_profiles.c
         src/profile.c
     src/dev_env.c
+        ${PLAYOS_STORE_DIR}/store.c
     )
-    target_include_directories(test_profiles PRIVATE include)
+    target_include_directories(test_profiles PRIVATE include ${PLAYOS_STORE_INCLUDE_DIR})
     target_compile_options(test_profiles PRIVATE -Wall -Wextra)
     add_test(NAME profiles COMMAND test_profiles)
 

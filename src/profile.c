@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #include "playos-init/profile.h"
 #include "playos-init/init.h"
+#include "playos-runtime/store.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -545,40 +546,6 @@ ensure_dir_mode(const char *path, mode_t mode)
 }
 
 static int
-copy_file(const char *src, const char *dst)
-{
-    FILE *in = fopen(src, "rb");
-    FILE *out;
-    char buf[4096];
-    size_t n;
-    int ok = 0;
-
-    if (!in)
-        return -1;
-    out = fopen(dst, "wb");
-    if (!out) {
-        fclose(in);
-        return -1;
-    }
-    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        if (fwrite(buf, 1, n, out) != n) {
-            fclose(in);
-            fclose(out);
-            unlink(dst);
-            return -1;
-        }
-    }
-    if (ferror(in))
-        ok = -1;
-    if (fclose(out) != 0)
-        ok = -1;
-    fclose(in);
-    if (ok != 0)
-        unlink(dst);
-    return ok;
-}
-
-static int
 format_registry_json(const struct playos_profile_registry *r, char *out,
                      size_t outsz)
 {
@@ -856,61 +823,51 @@ fail:
     return -1;
 }
 
-static int
-load_file(const char *path, struct playos_profile_registry *r)
+static void
+profile_store_log(void *uc, const char *line)
 {
-    FILE *f;
-    char *buf;
-    size_t n;
-    int rc;
-
-    f = fopen(path, "rb");
-    if (!f)
-        return -1;
-    buf = malloc(PROFILE_MAX_JSON + 1);
-    if (!buf) {
-        fclose(f);
-        return -1;
-    }
-    n = fread(buf, 1, PROFILE_MAX_JSON, f);
-    fclose(f);
-    if (n == 0) {
-        free(buf);
-        return -1;
-    }
-    buf[n] = '\0';
-    rc = parse_registry_json(buf, r);
-    free(buf);
-    return rc;
+    (void)uc;
+    if (line && line[0])
+        fprintf(stderr, "playos-init: %s\n", line);
 }
 
 int
 playos_profiles_load(struct playos_profile_registry *r, const char *path)
 {
-    char bak[PATH_MAX], bad[PATH_MAX];
+    struct playos_store store;
+    char *buf;
+    size_t len = 0;
+    char detail[128] = {0};
+    int rc, prc;
 
     if (!r || !path)
         return -1;
-    if (load_file(path, r) == 0)
-        return 0;
-    snprintf(bad, sizeof(bad), "%s.bad", path);
-    snprintf(bak, sizeof(bak), "%s.bak", path);
-    if (access(path, F_OK) == 0)
-        (void)rename(path, bad);
-    if (load_file(bak, r) == 0)
-        return 0;
-    return -1;
+    if (playos_store_init(&store, path, 0644, PROFILE_MAX_JSON) !=
+        PLAYOS_STORE_OK)
+        return -1;
+    playos_store_set_logger(&store, profile_store_log, NULL);
+    buf = malloc(PROFILE_MAX_JSON + 1);
+    if (!buf)
+        return -1;
+    rc = playos_store_load(&store, buf, PROFILE_MAX_JSON + 1, &len, detail,
+                           sizeof(detail));
+    if (rc != PLAYOS_STORE_OK && rc != PLAYOS_STORE_RECOVERED_BAK &&
+        rc != PLAYOS_STORE_RECOVERED_PREV) {
+        free(buf);
+        return -1;
+    }
+    prc = parse_registry_json(buf, r);
+    free(buf);
+    return prc;
 }
 
 int
 playos_profiles_save(const struct playos_profile_registry *r, const char *path)
 {
-    char tmp[PATH_MAX], bak[PATH_MAX];
+    struct playos_store store;
     char *buf;
     int len;
-    FILE *f;
-    int fd;
-    int ok;
+    int rc;
 
     if (!r || !path)
         return -1;
@@ -922,55 +879,16 @@ playos_profiles_save(const struct playos_profile_registry *r, const char *path)
         free(buf);
         return -1;
     }
-    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp) ||
-        snprintf(bak, sizeof(bak), "%s.bak", path) >= (int)sizeof(bak)) {
+    if (playos_store_init(&store, path, 0644, PROFILE_MAX_JSON) !=
+        PLAYOS_STORE_OK) {
         free(buf);
         return -1;
     }
-    {
-        char dir[PATH_MAX];
-        const char *slash = strrchr(path, '/');
-        if (slash) {
-            size_t n = (size_t)(slash - path);
-            if (n >= sizeof(dir)) {
-                free(buf);
-                return -1;
-            }
-            memcpy(dir, path, n);
-            dir[n] = '\0';
-            if (ensure_dir_mode(dir, 0755) != 0) {
-                free(buf);
-                return -1;
-            }
-        }
-    }
-    if (access(path, F_OK) == 0)
-        (void)copy_file(path, bak);
-
-    f = fopen(tmp, "wb");
-    if (!f) {
-        free(buf);
-        return -1;
-    }
-    ok = (fwrite(buf, 1, (size_t)len, f) == (size_t)len);
-    if (ok)
-        (void)fflush(f);
-    fd = fileno(f);
-    if (ok && fd >= 0)
-        ok = (fsync(fd) == 0);
-    if (fclose(f) != 0)
-        ok = 0;
+    playos_store_set_logger(&store, profile_store_log, NULL);
+    store.lock_timeout_ms = 250;
+    rc = playos_store_save(&store, buf, (size_t)len);
     free(buf);
-    if (!ok) {
-        unlink(tmp);
-        return -1;
-    }
-    if (rename(tmp, path) != 0) {
-        unlink(tmp);
-        return -1;
-    }
-    (void)fsync_dir_of(path);
-    return 0;
+    return rc == PLAYOS_STORE_OK ? 0 : -1;
 }
 
 /* ── Filesystem helpers ──────────────────────────────────────────── */
