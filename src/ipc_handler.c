@@ -282,6 +282,108 @@ static void relay_network_request(struct playos_init_state *s, int client_fd,
 static int json_ll_field(const char *json, const char *key, long long *out);
 static void send_raw_json(int client_fd, const char *json, size_t len);
 
+/* ── Developer companion IPC (Sprint 114, dev images only) ─────────── */
+
+static const char *dev_bool(int v)
+{
+    return v ? "true" : "false";
+}
+
+static void send_dev_reply(int client_fd, const char *type, int accepted,
+                           const char *reason)
+{
+    char json[256];
+    int len;
+
+    if (accepted)
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"accepted\":true}",
+                       PLAYOS_IPC_PROTOCOL_VERSION, type);
+    else
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"accepted\":false,"
+                       "\"reason\":\"%s\"}",
+                       PLAYOS_IPC_PROTOCOL_VERSION, type,
+                       reason ? reason : "failed");
+    if (len > 0 && (size_t)len < sizeof(json))
+        send_raw_json(client_fd, json, (size_t)len);
+}
+
+static void handle_dev_status(struct playos_init_state *s, int client_fd)
+{
+    int ssh_sup = playos_supervisor_dev_supported(PLAYOS_DEV_SERVICE_SSH);
+    int devd_sup = playos_supervisor_dev_supported(PLAYOS_DEV_SERVICE_DEVD);
+    int supported = ssh_sup || devd_sup;
+    char json[512];
+    int len = snprintf(json, sizeof(json),
+        "{\"v\":%d,\"type\":\"%s\",\"supported\":%s,\"dev_image\":%s,"
+        "\"ssh_supported\":%s,\"ssh_enabled\":%s,\"ssh_running\":%s,"
+        "\"devd_supported\":%s,\"devd_enabled\":%s,\"devd_running\":%s}",
+        PLAYOS_IPC_PROTOCOL_VERSION, PLAYOS_IPC_TYPE_DEV_STATUS_REPORT,
+        dev_bool(supported), dev_bool(supported),
+        dev_bool(ssh_sup),
+        dev_bool(playos_supervisor_dev_enabled(PLAYOS_DEV_SERVICE_SSH)),
+        dev_bool(playos_supervisor_dev_running(s, PLAYOS_DEV_SERVICE_SSH)),
+        dev_bool(devd_sup),
+        dev_bool(playos_supervisor_dev_enabled(PLAYOS_DEV_SERVICE_DEVD)),
+        dev_bool(playos_supervisor_dev_running(s, PLAYOS_DEV_SERVICE_DEVD)));
+    if (len > 0 && (size_t)len < sizeof(json))
+        send_raw_json(client_fd, json, (size_t)len);
+}
+
+static void handle_dev_command(struct playos_init_state *s, int client_fd,
+                               const char *type, const char *json_raw)
+{
+    const char *reason = "failed";
+    int accepted = 0;
+
+    if (strcmp(type, PLAYOS_IPC_TYPE_DEV_SET_SSH) == 0 ||
+        strcmp(type, PLAYOS_IPC_TYPE_DEV_SET_DEVD) == 0) {
+        int service = strcmp(type, PLAYOS_IPC_TYPE_DEV_SET_SSH) == 0
+                      ? PLAYOS_DEV_SERVICE_SSH : PLAYOS_DEV_SERVICE_DEVD;
+        int enabled = 0;
+
+        if (json_get_bool(json_raw, "enabled", &enabled) != 0) {
+            reason = "invalid";
+        } else if (playos_supervisor_dev_set_enabled(s, service, enabled) == 0) {
+            accepted = 1;
+        } else {
+            reason = "unsupported";
+        }
+        playos_log_write(s, "dev", "%s enabled=%d -> %s", type, enabled,
+                         accepted ? "accepted" : reason);
+    } else if (strcmp(type, PLAYOS_IPC_TYPE_DEV_RESTART_SSH) == 0 ||
+               strcmp(type, PLAYOS_IPC_TYPE_DEV_RESTART_DEVD) == 0) {
+        int service = strcmp(type, PLAYOS_IPC_TYPE_DEV_RESTART_SSH) == 0
+                      ? PLAYOS_DEV_SERVICE_SSH : PLAYOS_DEV_SERVICE_DEVD;
+        int rc = playos_supervisor_dev_restart(s, service);
+
+        if (rc == 0) {
+            accepted = 1;
+        } else if (rc == -2) {
+            reason = service == PLAYOS_DEV_SERVICE_SSH
+                     ? "ssh_disabled" : "devd_disabled";
+        } else {
+            reason = "unsupported";
+        }
+        playos_log_write(s, "dev", "%s -> %s", type,
+                         accepted ? "accepted" : reason);
+    } else if (strcmp(type, PLAYOS_IPC_TYPE_DEV_RESTART_NETWORK) == 0) {
+        if (playos_supervisor_network_restart(s) == 0) {
+            accepted = 1;
+        } else {
+            reason = "unsupported";
+        }
+        playos_log_write(s, "dev", "%s -> %s", type,
+                         accepted ? "accepted" : reason);
+    } else {
+        reason = "invalid";
+    }
+
+    send_dev_reply(client_fd, type, accepted, reason);
+}
+
+
 /* ── SetHardwarePolicy (Sprint 98) ──────────────────────────────────────
  * Exactly one field per request: battery_limit (number 60/80/100),
  * tdp_preset (string auto|low|balanced|performance) or panel_overdrive
@@ -1472,6 +1574,8 @@ static int handle_message(struct playos_init_state *s, int client_fd,
                 playos_log_write(s, "ipc",
                                  "FactoryReset: failed to reset /data/config");
             }
+            /* S114: dev service enable files live in /data/config → defaults. */
+            playos_supervisor_dev_reset_defaults(s);
         }
 
         /* Sprint 10: act on games/saves/logs. Each rmtree() recreates the
@@ -1524,6 +1628,22 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         }
 
         playos_log_write(s, "ipc", "FactoryReset complete");
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    /* ── Developer companion (Sprint 114, dev images only) ──── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_STATUS) == 0) {
+        handle_dev_status(s, client_fd);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_SET_SSH) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_RESTART_SSH) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_SET_DEVD) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_RESTART_DEVD) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_RESTART_NETWORK) == 0) {
+        handle_dev_command(s, client_fd, msg.type, msg.json_raw);
         playos_ipc_message_free(&msg);
         return 0;
     }

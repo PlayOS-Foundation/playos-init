@@ -57,6 +57,7 @@ static void spawn_shell(struct playos_init_state *s);
 static void spawn_overlay(struct playos_init_state *s);
 static void spawn_installer(struct playos_init_state *s);
 static void spawn_ssh(struct playos_init_state *s);
+static void spawn_devd(struct playos_init_state *s);
 
 /* ── Persistent child logging ────────────────────────────────────── */
 
@@ -148,9 +149,230 @@ struct playos_net_sup {
     long long resume_started_ms;
     long long resume_last_spawn_ms;
     long long resume_last_wpa_kill_ms;
+
+    /* S114: post-boot L2 liveness probe (warm-reboot TX-only Wi-Fi). */
+    int       boot_probe_state;      /* 0 wait link, 1 armed, 2 done */
+    int       boot_probe_attempts;
+    long long boot_probe_next_ms;
 };
 
 static struct playos_net_sup g_net;
+
+/* ── S114: developer-only services (SSH bring-up, dev companion) ──── */
+
+#define PLAYOS_DEV_SSH_ENABLED_FILE  "/data/config/dev-ssh-enabled"
+#define PLAYOS_DEV_DEVD_ENABLED_FILE "/data/config/devd-enabled"
+
+struct playos_dev_sup {
+    int loaded;
+    int ssh_supported;
+    int ssh_enabled;
+    int devd_supported;
+    int devd_enabled;
+};
+
+static struct playos_dev_sup g_dev;
+
+static int dev_read_enabled_file(const char *path)
+{
+    char buf[32];
+    FILE *f = fopen(path, "r");
+
+    if (!f)
+        return 1;
+    if (!fgets(buf, sizeof(buf), f)) {
+        fclose(f);
+        return 1;
+    }
+    fclose(f);
+    return buf[0] == '0' ? 0 : 1;
+}
+
+static void dev_write_enabled_file(const char *path, int enabled)
+{
+    char tmp[160];
+    FILE *f;
+    int ok;
+
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
+        return;
+    f = fopen(tmp, "w");
+    if (!f)
+        return;
+    ok = fprintf(f, "%d\n", enabled ? 1 : 0) > 0;
+    ok = (fclose(f) == 0) && ok;
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return;
+    }
+    (void)chmod(path, 0644);
+}
+
+void playos_supervisor_dev_load(struct playos_init_state *s)
+{
+    g_dev.ssh_supported = access("/usr/bin/playos-ssh-bringup", X_OK) == 0;
+    g_dev.devd_supported =
+        access("/etc/playos/devd.enable", F_OK) == 0 &&
+        access("/usr/sbin/playos-devd", X_OK) == 0;
+    g_dev.ssh_enabled = g_dev.ssh_supported
+                        ? dev_read_enabled_file(PLAYOS_DEV_SSH_ENABLED_FILE) : 0;
+    g_dev.devd_enabled = g_dev.devd_supported
+                         ? dev_read_enabled_file(PLAYOS_DEV_DEVD_ENABLED_FILE) : 0;
+    g_dev.loaded = 1;
+
+    if (s)
+        playos_log_write(s, "dev",
+                         "services: ssh=%s/%s devd=%s/%s",
+                         g_dev.ssh_supported ? "yes" : "no",
+                         g_dev.ssh_enabled ? "on" : "off",
+                         g_dev.devd_supported ? "yes" : "no",
+                         g_dev.devd_enabled ? "on" : "off");
+}
+
+int playos_supervisor_dev_supported(int service)
+{
+    if (!g_dev.loaded)
+        playos_supervisor_dev_load(NULL);
+    if (service == PLAYOS_DEV_SERVICE_SSH)
+        return g_dev.ssh_supported;
+    if (service == PLAYOS_DEV_SERVICE_DEVD)
+        return g_dev.devd_supported;
+    return 0;
+}
+
+int playos_supervisor_dev_enabled(int service)
+{
+    if (!g_dev.loaded)
+        playos_supervisor_dev_load(NULL);
+    if (service == PLAYOS_DEV_SERVICE_SSH)
+        return g_dev.ssh_enabled;
+    if (service == PLAYOS_DEV_SERVICE_DEVD)
+        return g_dev.devd_enabled;
+    return 0;
+}
+
+int playos_supervisor_dev_running(struct playos_init_state *s, int service)
+{
+    if (!s)
+        return 0;
+    if (service == PLAYOS_DEV_SERVICE_SSH)
+        return s->ssh_pid > 0;
+    if (service == PLAYOS_DEV_SERVICE_DEVD)
+        return s->devd_pid > 0;
+    return 0;
+}
+
+int playos_supervisor_dev_set_enabled(struct playos_init_state *s, int service,
+                                      int enabled)
+{
+    if (!s)
+        return -1;
+    if (!g_dev.loaded)
+        playos_supervisor_dev_load(s);
+    enabled = enabled ? 1 : 0;
+
+    if (service == PLAYOS_DEV_SERVICE_SSH) {
+        if (!g_dev.ssh_supported)
+            return -1;
+        if (g_dev.ssh_enabled == enabled)
+            return 0;
+        g_dev.ssh_enabled = enabled;
+        dev_write_enabled_file(PLAYOS_DEV_SSH_ENABLED_FILE, enabled);
+        playos_log_write(s, "dev", "ssh %s", enabled ? "enabled" : "disabled");
+        if (!enabled) {
+            if (s->ssh_pid > 0)
+                kill(s->ssh_pid, SIGTERM);
+        } else {
+            s->ssh_restarts.count = 0;
+            s->ssh_restarts.window_start = time(NULL);
+            if (s->ssh_pid <= 0)
+                spawn_ssh(s);
+        }
+        return 0;
+    }
+    if (service == PLAYOS_DEV_SERVICE_DEVD) {
+        if (!g_dev.devd_supported)
+            return -1;
+        if (g_dev.devd_enabled == enabled)
+            return 0;
+        g_dev.devd_enabled = enabled;
+        dev_write_enabled_file(PLAYOS_DEV_DEVD_ENABLED_FILE, enabled);
+        playos_log_write(s, "dev", "devd %s", enabled ? "enabled" : "disabled");
+        if (!enabled) {
+            if (s->devd_pid > 0)
+                kill(s->devd_pid, SIGTERM);
+        } else {
+            s->devd_restarts.count = 0;
+            s->devd_restarts.window_start = time(NULL);
+            if (s->devd_pid <= 0)
+                spawn_devd(s);
+        }
+        return 0;
+    }
+    return -1;
+}
+
+/* Returns 0 on success, -1 unsupported, -2 disabled. */
+int playos_supervisor_dev_restart(struct playos_init_state *s, int service)
+{
+    if (!s)
+        return -1;
+    if (!g_dev.loaded)
+        playos_supervisor_dev_load(s);
+
+    if (service == PLAYOS_DEV_SERVICE_SSH) {
+        if (!g_dev.ssh_supported)
+            return -1;
+        if (!g_dev.ssh_enabled)
+            return -2;
+        playos_log_write(s, "dev", "ssh restart requested");
+        s->ssh_restarts.count = 0;
+        s->ssh_restarts.window_start = time(NULL);
+        if (s->ssh_pid > 0)
+            kill(s->ssh_pid, SIGTERM);
+        else
+            spawn_ssh(s);
+        return 0;
+    }
+    if (service == PLAYOS_DEV_SERVICE_DEVD) {
+        if (!g_dev.devd_supported)
+            return -1;
+        if (!g_dev.devd_enabled)
+            return -2;
+        playos_log_write(s, "dev", "devd restart requested");
+        s->devd_restarts.count = 0;
+        s->devd_restarts.window_start = time(NULL);
+        if (s->devd_pid > 0)
+            kill(s->devd_pid, SIGTERM);
+        else
+            spawn_devd(s);
+        return 0;
+    }
+    return -1;
+}
+
+void playos_supervisor_dev_reset_defaults(struct playos_init_state *s)
+{
+    if (!s)
+        return;
+    if (!g_dev.loaded)
+        playos_supervisor_dev_load(s);
+    if (g_dev.ssh_supported) {
+        g_dev.ssh_enabled = 1;
+        s->ssh_restarts.count = 0;
+        s->ssh_restarts.window_start = time(NULL);
+        if (s->ssh_pid <= 0)
+            spawn_ssh(s);
+    }
+    if (g_dev.devd_supported) {
+        g_dev.devd_enabled = 1;
+        s->devd_restarts.count = 0;
+        s->devd_restarts.window_start = time(NULL);
+        if (s->devd_pid <= 0)
+            spawn_devd(s);
+    }
+    playos_log_write(s, "dev", "services reset to defaults");
+}
 
 /* The radio is the interface that has a `wireless` attribute. */
 static int net_wireless_ifname(char *out, size_t out_sz)
@@ -352,30 +574,18 @@ void playos_supervisor_start_network(struct playos_init_state *s)
     spawn_dhcpcd(s);
     spawn_playos_net(s);      /* retries the wpa control socket itself */
     g_net.started = 1;
+    g_net.boot_probe_state = 0;
+    g_net.boot_probe_attempts = 0;
+    g_net.boot_probe_next_ms = 0;
     playos_log_write(s, "net", "network stack started (if=%s)", g_net.ifname);
 }
 
-void playos_supervisor_network_resume(struct playos_init_state *s)
+static void network_recovery_begin(struct playos_init_state *s)
 {
-    if (!s || !g_net.started || !g_net.ifname[0])
-        return;
-
-    /* S97: 0.3.36 wake logs showed the full kill/restart racing the link —
-     * dhcpcd came back ~40 s before wpa_supplicant reassociated and never
-     * leased, while the proven recovery (probe4) was a fresh dhcpcd handed
-     * the interface once the carrier was back. Keep wpa_supplicant and
-     * playos-net running; the 1 Hz tick waits for carrier, starts a clean
-     * dhcpcd, then verifies IPv4 + default route and retries if it stalls.
-     * Reset the crash-restart budgets so this deliberate restart does not
-     * count against crash-loop policy. */
-    playos_log_write(s, "net",
-                     "post-resume: scheduling DHCP recovery on %s (waiting for carrier)",
-                     g_net.ifname);
-
+    (void)s;
     g_net.wpa_restarts.count = 0;
     g_net.dhcpcd_restarts.count = 0;
     g_net.net_restarts.count = 0;
-
     g_net.resume_pending = 1;
     g_net.resume_dhcpcd_attempts = 0;
     g_net.resume_wpa_restarts = 0;
@@ -386,6 +596,61 @@ void playos_supervisor_network_resume(struct playos_init_state *s)
     /* A stale IPv4 address can outlive the association and make a dead link
      * look configured; clear it so the fresh dhcpcd must prove the lease. */
     playos_net_flush_ipv4(g_net.ifname);
+}
+
+static void network_kill_pid(struct playos_init_state *s, const char *name,
+                             pid_t pid)
+{
+    if (pid <= 0)
+        return;
+    if (kill(pid, SIGTERM) != 0 && errno != ESRCH) {
+        playos_log_write(s, "net", "kill %s (%d) failed: %s", name, pid,
+                         strerror(errno));
+    }
+}
+
+static void network_restart_internal(struct playos_init_state *s,
+                                     int reset_probe)
+{
+    if (!s || !g_net.started || !g_net.ifname[0])
+        return;
+
+    playos_log_write(s, "net",
+                     "restarting network stack (wpa_supplicant, dhcpcd, playos-net) on %s",
+                     g_net.ifname);
+    network_recovery_begin(s);
+    if (reset_probe) {
+        g_net.boot_probe_state = 0;
+        g_net.boot_probe_attempts = 0;
+        g_net.boot_probe_next_ms = 0;
+    }
+
+    network_kill_pid(s, "playos-net", g_net.net_pid);
+    network_kill_pid(s, "wpa_supplicant", g_net.wpa_pid);
+    network_kill_pid(s, "dhcpcd", g_net.dhcpcd_pid);
+}
+
+int playos_supervisor_network_restart(struct playos_init_state *s)
+{
+    if (!s || !g_net.started || !g_net.ifname[0])
+        return -1;
+    network_restart_internal(s, 1);
+    return 0;
+}
+
+void playos_supervisor_network_resume(struct playos_init_state *s)
+{
+    if (!s || !g_net.started || !g_net.ifname[0])
+        return;
+
+    /* S97: keep wpa_supplicant and playos-net running; the 1 Hz tick waits
+     * for carrier, starts a clean dhcpcd, then verifies IPv4 + default route
+     * and retries if it stalls. Reset crash-restart budgets for this
+     * deliberate restart. */
+    playos_log_write(s, "net",
+                     "post-resume: scheduling DHCP recovery on %s (waiting for carrier)",
+                     g_net.ifname);
+    network_recovery_begin(s);
 
     if (g_net.dhcpcd_pid > 0 && kill(g_net.dhcpcd_pid, SIGTERM) != 0 &&
         errno != ESRCH) {
@@ -394,84 +659,136 @@ void playos_supervisor_network_resume(struct playos_init_state *s)
     }
 }
 
-/* Called from the 1 Hz housekeeping tick: drives post-resume recovery until
- * the link has an IPv4 address and a default route. */
+/* Called from the 1 Hz housekeeping tick: drives post-resume recovery and
+ * the S114 post-boot gateway liveness probe. */
 void playos_supervisor_network_tick(struct playos_init_state *s)
 {
     long long now;
     int carrier;
 
-    if (!s || !g_net.started || !g_net.ifname[0] || !g_net.resume_pending)
+    if (!s || !g_net.started || !g_net.ifname[0])
         return;
 
     now = monotonic_ms();
 
-    if (playos_net_link_recovered(g_net.ifname)) {
-        g_net.resume_pending = 0;
-        playos_log_write(s, "net",
-                         "post-resume: network recovered in %.1fs (dhcpcd attempts=%d)",
-                         (double)(now - g_net.resume_started_ms) / 1000.0,
-                         g_net.resume_dhcpcd_attempts);
-        return;
-    }
-
-    carrier = playos_net_carrier_is_up(g_net.ifname);
-
-    if (!carrier) {
-        /* The station did not reassociate on its own; give wpa_supplicant a
-         * bounded number of fresh starts instead of waiting forever. */
-        if (g_net.resume_wpa_restarts < PLAYOS_RESUME_WPA_MAX_RESTARTS &&
-            g_net.wpa_pid > 0 &&
-            now - g_net.resume_started_ms >= PLAYOS_RESUME_WPA_GRACE_MS &&
-            (g_net.resume_last_wpa_kill_ms == 0 ||
-             now - g_net.resume_last_wpa_kill_ms >= PLAYOS_RESUME_WPA_RETRY_MS)) {
-            g_net.resume_wpa_restarts++;
-            g_net.resume_last_wpa_kill_ms = now;
-            playos_log_write(s, "net",
-                             "post-resume: no carrier after %.1fs - restarting wpa_supplicant (attempt %d)",
-                             (double)(now - g_net.resume_started_ms) / 1000.0,
-                             g_net.resume_wpa_restarts);
-            kill(g_net.wpa_pid, SIGTERM);
-        }
-        return;
-    }
-
-    if (g_net.dhcpcd_pid > 0) {
-        if (now - g_net.resume_last_spawn_ms < PLAYOS_RESUME_DHCPCD_STALL_MS)
-            return;
-        if (g_net.resume_dhcpcd_attempts >= PLAYOS_RESUME_DHCPCD_MAX) {
+    if (g_net.resume_pending) {
+        if (playos_net_link_recovered(g_net.ifname)) {
             g_net.resume_pending = 0;
             playos_log_write(s, "net",
-                             "post-resume: no IPv4/default route after %d dhcpcd attempts - giving up",
+                             "post-resume: network recovered in %.1fs (dhcpcd attempts=%d)",
+                             (double)(now - g_net.resume_started_ms) / 1000.0,
                              g_net.resume_dhcpcd_attempts);
             return;
         }
-        playos_log_write(s, "net",
-                         "post-resume: no IPv4/default route %.1fs after dhcpcd start - restarting dhcpcd (attempt %d)",
-                         (double)(now - g_net.resume_last_spawn_ms) / 1000.0,
-                         g_net.resume_dhcpcd_attempts + 1);
+
+        carrier = playos_net_carrier_is_up(g_net.ifname);
+
+        if (!carrier) {
+            /* The station did not reassociate on its own; give wpa_supplicant
+             * a bounded number of fresh starts instead of waiting forever. */
+            if (g_net.resume_wpa_restarts < PLAYOS_RESUME_WPA_MAX_RESTARTS &&
+                g_net.wpa_pid > 0 &&
+                now - g_net.resume_started_ms >= PLAYOS_RESUME_WPA_GRACE_MS &&
+                (g_net.resume_last_wpa_kill_ms == 0 ||
+                 now - g_net.resume_last_wpa_kill_ms >= PLAYOS_RESUME_WPA_RETRY_MS)) {
+                g_net.resume_wpa_restarts++;
+                g_net.resume_last_wpa_kill_ms = now;
+                playos_log_write(s, "net",
+                                 "post-resume: no carrier after %.1fs - restarting wpa_supplicant (attempt %d)",
+                                 (double)(now - g_net.resume_started_ms) / 1000.0,
+                                 g_net.resume_wpa_restarts);
+                kill(g_net.wpa_pid, SIGTERM);
+            }
+            return;
+        }
+
+        if (g_net.dhcpcd_pid > 0) {
+            if (g_net.resume_last_spawn_ms == 0 ||
+                now - g_net.resume_last_spawn_ms < PLAYOS_RESUME_DHCPCD_STALL_MS)
+                return;
+            if (g_net.resume_dhcpcd_attempts >= PLAYOS_RESUME_DHCPCD_MAX) {
+                g_net.resume_pending = 0;
+                playos_log_write(s, "net",
+                                 "post-resume: no IPv4/default route after %d dhcpcd attempts - giving up",
+                                 g_net.resume_dhcpcd_attempts);
+                return;
+            }
+            playos_log_write(s, "net",
+                             "post-resume: no IPv4/default route %.1fs after dhcpcd start - restarting dhcpcd (attempt %d)",
+                             (double)(now - g_net.resume_last_spawn_ms) / 1000.0,
+                             g_net.resume_dhcpcd_attempts + 1);
+            g_net.resume_last_spawn_ms = now;
+            kill(g_net.dhcpcd_pid, SIGTERM);
+            return;
+        }
+
+        if (g_net.resume_dhcpcd_attempts >= PLAYOS_RESUME_DHCPCD_MAX) {
+            g_net.resume_pending = 0;
+            playos_log_write(s, "net",
+                             "post-resume: DHCP recovery gave up after %d attempts",
+                             g_net.resume_dhcpcd_attempts);
+            return;
+        }
+        if (g_net.resume_last_spawn_ms > 0 &&
+            now - g_net.resume_last_spawn_ms < PLAYOS_RESUME_RESPAWN_GAP_MS)
+            return;
+
+        g_net.resume_dhcpcd_attempts++;
         g_net.resume_last_spawn_ms = now;
-        kill(g_net.dhcpcd_pid, SIGTERM);
-        return;
-    }
-
-    if (g_net.resume_dhcpcd_attempts >= PLAYOS_RESUME_DHCPCD_MAX) {
-        g_net.resume_pending = 0;
         playos_log_write(s, "net",
-                         "post-resume: DHCP recovery gave up after %d attempts",
+                         "post-resume: carrier up - starting dhcpcd (attempt %d)",
                          g_net.resume_dhcpcd_attempts);
+        spawn_dhcpcd(s);
         return;
     }
-    if (g_net.resume_last_spawn_ms > 0 &&
-        now - g_net.resume_last_spawn_ms < PLAYOS_RESUME_RESPAWN_GAP_MS)
-        return;
 
-    g_net.resume_dhcpcd_attempts++;
-    g_net.resume_last_spawn_ms = now;
-    playos_log_write(s, "net",
-                     "post-resume: carrier up - starting dhcpcd (attempt %d)",
-                     g_net.resume_dhcpcd_attempts);
-    spawn_dhcpcd(s);
+    /* S114: post-boot L2 liveness probe. A warm reboot can leave MT7921e
+     * TX-only (IPv4/route present, ARP dead). Probe the default gateway with
+     * ARP and restart the whole stack (bounded) when it does not answer. */
+    if (g_net.boot_probe_state != 2) {
+        if (!playos_net_link_recovered(g_net.ifname)) {
+            g_net.boot_probe_state = 0;
+            g_net.boot_probe_next_ms = 0;
+            return;
+        }
+        if (g_net.boot_probe_state == 0) {
+            g_net.boot_probe_state = 1;
+            g_net.boot_probe_next_ms = now + 3000;
+            return;
+        }
+        if (now < g_net.boot_probe_next_ms)
+            return;
+        {
+            int rc = playos_net_probe_gateway_arp(g_net.ifname, 800);
+            if (rc == 1) {
+                g_net.boot_probe_state = 2;
+                playos_log_write(s, "net",
+                                 "post-boot network probe ok (gateway ARP)");
+                return;
+            }
+            if (rc < 0) {
+                g_net.boot_probe_state = 2;
+                playos_log_write(s, "net",
+                                 "post-boot network probe skipped (no gateway/raw socket)");
+                return;
+            }
+            g_net.boot_probe_attempts++;
+            if (g_net.boot_probe_attempts <= 2) {
+                int attempts = g_net.boot_probe_attempts;
+                playos_log_write(s, "net",
+                                 "post-boot network probe failed (%d/2) - restarting network stack",
+                                 attempts);
+                network_restart_internal(s, 0);
+                g_net.boot_probe_attempts = attempts;
+                g_net.boot_probe_state = 0;
+                g_net.boot_probe_next_ms = 0;
+                return;
+            }
+            g_net.boot_probe_state = 2;
+            playos_log_write(s, "net",
+                             "post-boot network probe failed after 2 restarts - leave Restart Wi-Fi to the user");
+        }
+    }
 }
 
 void playos_supervisor_network_exited(struct playos_init_state *s, pid_t pid,
@@ -1618,6 +1935,11 @@ static void spawn_ssh(struct playos_init_state *s)
 {
     const char *path = "/usr/bin/playos-ssh-bringup";
 
+    if (!g_dev.loaded)
+        playos_supervisor_dev_load(s);
+    if (!g_dev.ssh_supported || !g_dev.ssh_enabled)
+        return;
+
     playos_log_write(s, "sup", "spawning SSH bring-up: %s", path);
 
     pid_t pid = fork();
@@ -1682,6 +2004,11 @@ void playos_supervisor_ssh_exited(struct playos_init_state *s,
 
     s->ssh_pid = 0;
 
+    if (!g_dev.ssh_enabled) {
+        playos_log_write(s, "sup", "ssh bring-up stopped (disabled)");
+        return;
+    }
+
     if (ssh_should_restart(s)) {
         ssh_restart(s);
     } else {
@@ -1707,6 +2034,10 @@ static void spawn_devd(struct playos_init_state *s)
     const char *marker = "/etc/playos/devd.enable";
     const char *path = "/usr/sbin/playos-devd";
 
+    if (!g_dev.loaded)
+        playos_supervisor_dev_load(s);
+    if (!g_dev.devd_supported || !g_dev.devd_enabled)
+        return;
     if (access(marker, F_OK) != 0 || access(path, X_OK) != 0)
         return;
 
@@ -1761,6 +2092,11 @@ void playos_supervisor_devd_exited(struct playos_init_state *s,
                      "dev companion PID %d exited: code=%d signal=%d",
                      s->devd_pid, exit_code, signal_num);
     s->devd_pid = 0;
+
+    if (!g_dev.devd_enabled) {
+        playos_log_write(s, "sup", "dev companion stopped (disabled)");
+        return;
+    }
 
     if (devd_should_restart(s))
         devd_restart(s);

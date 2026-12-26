@@ -496,6 +496,9 @@ int main(void)
         playos_audio_debug_dump();
         playos_log_write(s, "init", "audio diagnostics written to /data/log/audio-debug.log");
 
+        /* S114: load dev-service enable flags before spawning SSH/devd. */
+        playos_supervisor_dev_load(s);
+
         /* Developer SSH (Sprint 11.6): only on the installed OS, never
          * during installer repartitioning (avoids holding /data/ssh
          * busy), and only when the dev-image bring-up script is actually

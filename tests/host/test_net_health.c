@@ -3,6 +3,7 @@
  */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -55,6 +56,16 @@ int main(void)
     assert(playos_net_route_file_has_default(path, "wlp6s0") == 1);
     assert(playos_net_route_file_has_default(path, "enp0s3") == 1);
     assert(playos_net_route_file_has_default(path, "wlan0") == 0);
+    {
+        uint32_t gw = 0;
+        unsigned char b[4];
+
+        assert(playos_net_route_file_default_gateway(path, "wlp6s0", &gw) == 0);
+        memcpy(b, &gw, 4);
+        assert(b[0] == 192 && b[1] == 168 && b[2] == 0 && b[3] == 1);
+        assert(playos_net_route_file_default_gateway(path, "wlan0", &gw) != 0);
+        assert(playos_net_route_file_default_gateway(path, "wlp6s0", NULL) == 0);
+    }
     assert(playos_net_route_file_has_default(path, NULL) == 0);
     assert(playos_net_route_file_has_default(NULL, "wlp6s0") == 0);
     assert(playos_net_route_file_has_default("/nonexistent/pl-route",
@@ -87,6 +98,8 @@ int main(void)
     assert(playos_net_has_ipv4("no-such-if") == 0);
     assert(playos_net_has_default_route("no-such-if") == 0);
     assert(playos_net_link_recovered("no-such-if") == 0);
+    assert(playos_net_probe_gateway_arp("no-such-if", 20) == -1);
+    assert(playos_net_probe_gateway_arp(NULL, 20) == -1);
     playos_net_flush_ipv4("no-such-if");
     playos_net_flush_ipv4(NULL);
 

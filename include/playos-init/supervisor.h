@@ -76,8 +76,31 @@ void playos_supervisor_network_exited(struct playos_init_state *state, pid_t pid
  * restarts dhcpcd, then verifies IPv4 + default route and retries if needed. */
 void playos_supervisor_network_resume(struct playos_init_state *state);
 
-/* Drive post-resume network recovery; call from the 1 Hz housekeeping tick. */
+/* Drive post-resume recovery and the S114 post-boot L2 probe; call from the
+ * 1 Hz housekeeping tick. */
 void playos_supervisor_network_tick(struct playos_init_state *state);
+
+/* S114: full network-stack restart (wpa_supplicant + dhcpcd + playos-net),
+ * used by the Developer Companion Restart Wi-Fi action. 0 accepted, -1 if the
+ * network stack is not running. */
+int playos_supervisor_network_restart(struct playos_init_state *state);
+
+/* S114: developer-only services (SSH bring-up and dev companion). */
+#define PLAYOS_DEV_SERVICE_SSH  0
+#define PLAYOS_DEV_SERVICE_DEVD 1
+
+void playos_supervisor_dev_load(struct playos_init_state *state);
+int  playos_supervisor_dev_supported(int service);
+int  playos_supervisor_dev_enabled(int service);
+int  playos_supervisor_dev_running(struct playos_init_state *state,
+                                   int service);
+/* 0 accepted, -1 unsupported/error. */
+int  playos_supervisor_dev_set_enabled(struct playos_init_state *state,
+                                       int service, int enabled);
+/* 0 accepted, -1 unsupported, -2 disabled. */
+int  playos_supervisor_dev_restart(struct playos_init_state *state,
+                                   int service);
+void playos_supervisor_dev_reset_defaults(struct playos_init_state *state);
 
 /* Generate a random launch token for a game launch (Sprint 7) */
 int playos_supervisor_generate_launch_token(struct playos_init_state *s);

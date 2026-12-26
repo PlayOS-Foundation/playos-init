@@ -95,6 +95,15 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_THERMAL_STATE_CHANGED  "ThermalStateChanged"
 #define PLAYOS_IPC_TYPE_PERF_PROFILE_CHANGED   "PerfProfileChanged"
 
+/* ── Developer companion (Sprint 114, dev images only) ─────── */
+#define PLAYOS_IPC_TYPE_DEV_STATUS          "DevStatus"
+#define PLAYOS_IPC_TYPE_DEV_STATUS_REPORT   "DevStatusReport"
+#define PLAYOS_IPC_TYPE_DEV_SET_SSH         "DevSetSsh"
+#define PLAYOS_IPC_TYPE_DEV_RESTART_SSH     "DevRestartSsh"
+#define PLAYOS_IPC_TYPE_DEV_SET_DEVD        "DevSetDevd"
+#define PLAYOS_IPC_TYPE_DEV_RESTART_DEVD    "DevRestartDevd"
+#define PLAYOS_IPC_TYPE_DEV_RESTART_NETWORK "DevRestartNetwork"
+
 /* ── System time (Sprint 47, ADR-0017) ────────────────────── */
 /* shell/devd -> init; replies come back on the same connection like QueryStatus */
 #define PLAYOS_IPC_TYPE_TIME_STATUS        "TimeStatus"

@@ -9,6 +9,8 @@
 #ifndef PLAYOS_INIT_NET_HEALTH_H
 #define PLAYOS_INIT_NET_HEALTH_H
 
+#include <stdint.h>
+
 /* 1 when the file at `path` starts with '1' (e.g. sysfs carrier), else 0. */
 int playos_net_read_flag_file(const char *path);
 
@@ -26,6 +28,19 @@ int playos_net_route_file_has_default(const char *route_path,
 
 /* Same check against /proc/net/route. */
 int playos_net_has_default_route(const char *ifname);
+
+/* Extract the default gateway for <ifname> from a route file in
+ * /proc/net/route format. The gateway is stored in network byte order bytes
+ * (ready for sockaddr_in / ARP packets). Returns 0 on success, -1 if absent. */
+int playos_net_route_file_default_gateway(const char *route_path,
+                                          const char *ifname,
+                                          uint32_t *gateway);
+
+/* ARP-probe the default gateway on <ifname> (L2 health check for a station
+ * that may be TX-only after a warm reboot). Returns 1 when an ARP reply from
+ * the gateway arrives, 0 on timeout, -1 when probing is unavailable
+ * (no interface/gateway/raw-socket permission). */
+int playos_net_probe_gateway_arp(const char *ifname, int timeout_ms);
 
 /* 1 when the interface has both an IPv4 address and a default route. */
 int playos_net_link_recovered(const char *ifname);
