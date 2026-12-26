@@ -30,6 +30,7 @@ set(PLAYOS_INIT_SOURCES
     src/logging.c
     src/supervisor.c
     src/shutdown.c
+    src/suspend_util.c
     src/ipc_handler.c
     src/audio_debug.c
     src/thermal.c
@@ -68,6 +69,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/cmdline.h
     include/playos-init/supervisor.h
     include/playos-init/shutdown.h
+    include/playos-init/suspend_util.h
     include/playos-init/thermal.h
     include/playos-init/perf_profile.h
     include/playos-init/device_profile.h
@@ -205,6 +207,14 @@ if(BUILD_TESTS)
     add_test(NAME time_sync COMMAND test_time_sync)
 
     # S15-T7: kernel command-line parsing (playos.autostart)
+    add_executable(test_suspend_util
+        tests/host/test_suspend_util.c
+        src/suspend_util.c
+    )
+    target_include_directories(test_suspend_util PRIVATE include)
+    target_compile_options(test_suspend_util PRIVATE -Wall -Wextra)
+    add_test(NAME suspend_util COMMAND test_suspend_util)
+
     add_executable(test_cmdline
         tests/host/test_cmdline.c
         src/cmdline.c

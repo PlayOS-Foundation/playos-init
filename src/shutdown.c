@@ -22,6 +22,7 @@
 #include "playos-init/init.h"
 #include "playos-init/shutdown.h"
 #include "playos-init/time_sync.h"
+#include "playos-init/suspend_util.h"
 
 /* IPC framing/type constants (bundled from playos-runtime) */
 #include "ipc.h"
@@ -132,8 +133,9 @@ void playos_shutdown(struct playos_init_state *s, int restart)
 void playos_suspend(struct playos_init_state *s)
 {
     int has_game = (s->lifecycle_write_fd >= 0 && s->game_pid > 0);
+    char mem_sleep[128] = "unknown";
 
-    playos_log_write(s, "shutdown", "suspend requested");
+    playos_log_write(s, "shutdown", "suspend requested (s2idle)");
 
     /* Tell the active game it is losing CPU time. */
     if (has_game) {
@@ -144,24 +146,32 @@ void playos_suspend(struct playos_init_state *s)
         }
     }
 
-    FILE *f = NULL;
-    if (access("/sys/power/state", W_OK) == 0)
-        f = fopen("/sys/power/state", "w");
+    if (playos_suspend_read_mem_sleep("/sys/power/mem_sleep", mem_sleep,
+                                      sizeof(mem_sleep)) != 0)
+        snprintf(mem_sleep, sizeof(mem_sleep), "unknown");
 
-    if (!f) {
-        playos_log_write(s, "shutdown",
-                         "suspend unavailable (/sys/power/state)");
-    } else {
-        playos_log_write(s, "shutdown", "entering S3 suspend");
-        if (fputs("mem\n", f) < 0)
-            playos_log_write(s, "shutdown", "suspend write failed");
-        fclose(f);
-        playos_log_write(s, "shutdown", "system resumed");
+    {
+        char detail[128] = {0};
+        if (access("/sys/power/state", W_OK) != 0) {
+            playos_log_write(s, "shutdown",
+                             "suspend unavailable (/sys/power/state: %s; mem_sleep=%s)",
+                             strerror(errno), mem_sleep);
+        } else if (playos_suspend_write_state("/sys/power/state", "mem\n",
+                                              detail, sizeof(detail)) != 0) {
+            playos_log_write(s, "shutdown",
+                             "suspend write failed (%s; mem_sleep=%s)",
+                             detail[0] ? detail : "unknown error", mem_sleep);
+        } else {
+            playos_log_write(s, "shutdown",
+                             "s2idle suspend entered/completed (mem_sleep=%s)",
+                             mem_sleep);
+            playos_log_write(s, "shutdown", "system resumed");
 
-        /* Sprint 47: the kernel corrects the clock from the persistent clock
-         * on resume; verify it is still plausible and re-sync when it is not
-         * (or when the last sync has gone stale). Never blocks. */
-        playos_time_after_resume(s);
+            /* Sprint 47: the kernel corrects the clock from the persistent
+             * clock on resume; verify it is still plausible and re-sync when
+             * it is not (or when the last sync has gone stale). Never blocks. */
+            playos_time_after_resume(s);
+        }
     }
 
     /* Resume (or immediate un-suspend) — never leave the game stuck. */

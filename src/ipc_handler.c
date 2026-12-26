@@ -1478,7 +1478,7 @@ static int handle_message(struct playos_init_state *s, int client_fd,
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_SUSPEND) == 0) {
         playos_log_write(s, "ipc", "suspend requested via IPC");
         playos_ipc_message_free(&msg);
-        /* Best-effort S3 suspend; never returns with the game stuck. */
+        /* Best-effort s2idle suspend; never returns with the game stuck. */
         playos_suspend(s);
         return 0;
     }
