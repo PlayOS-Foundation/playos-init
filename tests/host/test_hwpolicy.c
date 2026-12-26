@@ -59,7 +59,7 @@ make_dir(const char *path)
 static void
 make_attr_root(const char *root, char *out, size_t out_sz)
 {
-    char path[512];
+    char path[1024];
 
     snprintf(path, sizeof(path), "%s/class", root);
     make_dir(path);
@@ -77,7 +77,7 @@ make_attr_root(const char *root, char *out, size_t out_sz)
 static void
 make_ppt(const char *attrs, const char *name, int cur, int min, int def, int max)
 {
-    char dir[512], path[512];
+    char dir[1024], path[1024];
 
     snprintf(dir, sizeof(dir), "%s/%s", attrs, name);
     make_dir(dir);
@@ -110,7 +110,7 @@ make_ppt(const char *attrs, const char *name, int cur, int min, int def, int max
 static void
 read_ppt(const char *attrs, const char *name, int *out)
 {
-    char path[512], buf[32];
+    char path[1024], buf[32];
 
     snprintf(path, sizeof(path), "%s/%s/current_value", attrs, name);
     read_line(path, buf, sizeof(buf));
@@ -121,7 +121,7 @@ int
 main(void)
 {
     char root[] = "/tmp/playos-hwpolicy-XXXXXX";
-    char attrs[1024], psu[1024], path[1024];
+    char attrs[512], psu[512], path[1024];
     char reason[32];
 
     assert(mkdtemp(root) != NULL);
