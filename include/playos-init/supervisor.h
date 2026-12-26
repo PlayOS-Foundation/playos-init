@@ -70,10 +70,11 @@ void playos_supervisor_start_network(struct playos_init_state *state);
 void playos_supervisor_network_exited(struct playos_init_state *state, pid_t pid,
                                       int exit_code, int signal);
 
-/* Post-resume network recovery (Sprint 97): the Wi-Fi link comes back, but
- * dhcpcd can stay stuck without re-acquiring the IPv4 lease. Restart it
- * deliberately (without consuming the crash-restart budget) so DHCP rebinds
- * and the default route returns. */
+/* Post-resume network recovery (Sprint 97): s2idle can leave MT7921e in a
+ * half-working state (TX works, RX/ARP does not) and dhcpcd without a lease.
+ * Deliberately restart wpa_supplicant, dhcpcd and playos-net (without
+ * consuming the crash-restart budget) so the link reassociates and DHCP
+ * binds from a clean state. */
 void playos_supervisor_network_resume(struct playos_init_state *state);
 
 /* Generate a random launch token for a game launch (Sprint 7) */

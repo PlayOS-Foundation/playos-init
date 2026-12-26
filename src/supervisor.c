@@ -337,33 +337,37 @@ void playos_supervisor_start_network(struct playos_init_state *s)
     playos_log_write(s, "net", "network stack started (if=%s)", g_net.ifname);
 }
 
+static void net_resume_kill(struct playos_init_state *s, const char *name,
+                            pid_t pid)
+{
+    if (pid <= 0)
+        return;
+    if (kill(pid, SIGTERM) != 0 && errno != ESRCH) {
+        playos_log_write(s, "net", "post-resume: %s signal failed: %s",
+                         name, strerror(errno));
+    }
+}
+
 void playos_supervisor_network_resume(struct playos_init_state *s)
 {
     if (!s || !g_net.started || !g_net.ifname[0])
         return;
 
-    if (g_net.dhcpcd_pid <= 0) {
-        playos_log_write(s, "net",
-                         "post-resume: dhcpcd not running; starting on %s",
-                         g_net.ifname);
-        spawn_dhcpcd(s);
-        return;
-    }
-
+    /* S97: s2idle resumes MT7921e into a half-working station on some
+     * associations (TX/beacons work, RX/ARP does not) and dhcpcd keeps a
+     * stale lease state. A fresh supplicant+DHCP+bridge restart mirrors a
+     * cold boot and clears both. Reset the crash-restart budgets so this
+     * deliberate restart does not count against crash-loop policy. */
     playos_log_write(s, "net",
-                     "post-resume: restarting dhcpcd on %s for DHCP rebind",
+                     "post-resume: restarting network stack (wpa_supplicant, dhcpcd, playos-net) on %s",
                      g_net.ifname);
+    g_net.wpa_restarts.count = 0;
     g_net.dhcpcd_restarts.count = 0;
-    if (kill(g_net.dhcpcd_pid, SIGTERM) != 0) {
-        if (errno == ESRCH) {
-            g_net.dhcpcd_pid = 0;
-            spawn_dhcpcd(s);
-        } else {
-            playos_log_write(s, "net",
-                             "post-resume: dhcpcd signal failed: %s",
-                             strerror(errno));
-        }
-    }
+    g_net.net_restarts.count = 0;
+
+    net_resume_kill(s, "playos-net", g_net.net_pid);
+    net_resume_kill(s, "wpa_supplicant", g_net.wpa_pid);
+    net_resume_kill(s, "dhcpcd", g_net.dhcpcd_pid);
 }
 
 void playos_supervisor_network_exited(struct playos_init_state *s, pid_t pid,

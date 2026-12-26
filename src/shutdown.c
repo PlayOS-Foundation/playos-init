@@ -168,9 +168,10 @@ void playos_suspend(struct playos_init_state *s)
                              mem_sleep);
             playos_log_write(s, "shutdown", "system resumed");
 
-            /* Sprint 97: the Wi-Fi link reassociates after s2idle, but the
-             * running dhcpcd can stay stuck without an IPv4 lease/route.
-             * Deliberately restart it so DHCP rebinds (it is supervised). */
+            /* Sprint 97: s2idle can leave the Wi-Fi station half-working
+             * (TX works, RX/ARP does not) and dhcpcd without an IPv4
+             * lease/route. Restart the supervised network stack so the link
+             * reassociates and DHCP rebinds from a clean state. */
             playos_supervisor_network_resume(s);
 
             /* Sprint 47: the kernel corrects the clock from the persistent
