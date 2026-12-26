@@ -31,6 +31,7 @@ set(PLAYOS_INIT_SOURCES
     src/supervisor.c
     src/shutdown.c
     src/suspend_util.c
+    src/net_health.c
     src/ipc_handler.c
     src/audio_debug.c
     src/thermal.c
@@ -70,6 +71,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/supervisor.h
     include/playos-init/shutdown.h
     include/playos-init/suspend_util.h
+    include/playos-init/net_health.h
     include/playos-init/thermal.h
     include/playos-init/perf_profile.h
     include/playos-init/device_profile.h
@@ -214,6 +216,15 @@ if(BUILD_TESTS)
     target_include_directories(test_suspend_util PRIVATE include)
     target_compile_options(test_suspend_util PRIVATE -Wall -Wextra)
     add_test(NAME suspend_util COMMAND test_suspend_util)
+
+    # Sprint 97: post-resume network health probes
+    add_executable(test_net_health
+        tests/host/test_net_health.c
+        src/net_health.c
+    )
+    target_include_directories(test_net_health PRIVATE include)
+    target_compile_options(test_net_health PRIVATE -Wall -Wextra)
+    add_test(NAME net_health COMMAND test_net_health)
 
     add_executable(test_cmdline
         tests/host/test_cmdline.c

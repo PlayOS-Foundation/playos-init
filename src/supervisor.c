@@ -29,6 +29,7 @@
 #include "playos-init/update_client.h"
 #include "playos-init/security.h"
 #include "playos-init/dev_env.h"
+#include "playos-init/net_health.h"
 #include "ipc.h"
 
 /* ── External logging ────────────────────────────────────────────── */
@@ -120,6 +121,15 @@ int playos_supervisor_init_signal_handler(void)
 #define PLAYOS_NET_RESTART_DELAY_MS 1000
 #define PLAYOS_NET_CTRL_DIR         "/run/playos/net"
 
+/* S97 post-resume DHCP recovery: wait for carrier, then hand DHCP a fresh
+ * process and give each attempt this long to produce an address+route. */
+#define PLAYOS_RESUME_DHCPCD_MAX        5
+#define PLAYOS_RESUME_DHCPCD_STALL_MS   12000
+#define PLAYOS_RESUME_WPA_GRACE_MS      15000
+#define PLAYOS_RESUME_WPA_RETRY_MS      20000
+#define PLAYOS_RESUME_WPA_MAX_RESTARTS  2
+#define PLAYOS_RESUME_RESPAWN_GAP_MS    2000
+
 struct playos_net_sup {
     pid_t wpa_pid;
     pid_t dhcpcd_pid;
@@ -130,6 +140,14 @@ struct playos_net_sup {
     char  ifname[32];
     int   started;
     int   attempts;      /* interface-discovery attempts so far */
+
+    /* S97: set on resume until the link has an IPv4 lease + default route. */
+    int       resume_pending;
+    int       resume_dhcpcd_attempts;
+    int       resume_wpa_restarts;
+    long long resume_started_ms;
+    long long resume_last_spawn_ms;
+    long long resume_last_wpa_kill_ms;
 };
 
 static struct playos_net_sup g_net;
@@ -337,37 +355,123 @@ void playos_supervisor_start_network(struct playos_init_state *s)
     playos_log_write(s, "net", "network stack started (if=%s)", g_net.ifname);
 }
 
-static void net_resume_kill(struct playos_init_state *s, const char *name,
-                            pid_t pid)
-{
-    if (pid <= 0)
-        return;
-    if (kill(pid, SIGTERM) != 0 && errno != ESRCH) {
-        playos_log_write(s, "net", "post-resume: %s signal failed: %s",
-                         name, strerror(errno));
-    }
-}
-
 void playos_supervisor_network_resume(struct playos_init_state *s)
 {
     if (!s || !g_net.started || !g_net.ifname[0])
         return;
 
-    /* S97: s2idle resumes MT7921e into a half-working station on some
-     * associations (TX/beacons work, RX/ARP does not) and dhcpcd keeps a
-     * stale lease state. A fresh supplicant+DHCP+bridge restart mirrors a
-     * cold boot and clears both. Reset the crash-restart budgets so this
-     * deliberate restart does not count against crash-loop policy. */
+    /* S97: 0.3.36 wake logs showed the full kill/restart racing the link —
+     * dhcpcd came back ~40 s before wpa_supplicant reassociated and never
+     * leased, while the proven recovery (probe4) was a fresh dhcpcd handed
+     * the interface once the carrier was back. Keep wpa_supplicant and
+     * playos-net running; the 1 Hz tick waits for carrier, starts a clean
+     * dhcpcd, then verifies IPv4 + default route and retries if it stalls.
+     * Reset the crash-restart budgets so this deliberate restart does not
+     * count against crash-loop policy. */
     playos_log_write(s, "net",
-                     "post-resume: restarting network stack (wpa_supplicant, dhcpcd, playos-net) on %s",
+                     "post-resume: scheduling DHCP recovery on %s (waiting for carrier)",
                      g_net.ifname);
+
     g_net.wpa_restarts.count = 0;
     g_net.dhcpcd_restarts.count = 0;
     g_net.net_restarts.count = 0;
 
-    net_resume_kill(s, "playos-net", g_net.net_pid);
-    net_resume_kill(s, "wpa_supplicant", g_net.wpa_pid);
-    net_resume_kill(s, "dhcpcd", g_net.dhcpcd_pid);
+    g_net.resume_pending = 1;
+    g_net.resume_dhcpcd_attempts = 0;
+    g_net.resume_wpa_restarts = 0;
+    g_net.resume_started_ms = monotonic_ms();
+    g_net.resume_last_spawn_ms = 0;
+    g_net.resume_last_wpa_kill_ms = 0;
+
+    /* A stale IPv4 address can outlive the association and make a dead link
+     * look configured; clear it so the fresh dhcpcd must prove the lease. */
+    playos_net_flush_ipv4(g_net.ifname);
+
+    if (g_net.dhcpcd_pid > 0 && kill(g_net.dhcpcd_pid, SIGTERM) != 0 &&
+        errno != ESRCH) {
+        playos_log_write(s, "net", "post-resume: dhcpcd signal failed: %s",
+                         strerror(errno));
+    }
+}
+
+/* Called from the 1 Hz housekeeping tick: drives post-resume recovery until
+ * the link has an IPv4 address and a default route. */
+void playos_supervisor_network_tick(struct playos_init_state *s)
+{
+    long long now;
+    int carrier;
+
+    if (!s || !g_net.started || !g_net.ifname[0] || !g_net.resume_pending)
+        return;
+
+    now = monotonic_ms();
+
+    if (playos_net_link_recovered(g_net.ifname)) {
+        g_net.resume_pending = 0;
+        playos_log_write(s, "net",
+                         "post-resume: network recovered in %.1fs (dhcpcd attempts=%d)",
+                         (double)(now - g_net.resume_started_ms) / 1000.0,
+                         g_net.resume_dhcpcd_attempts);
+        return;
+    }
+
+    carrier = playos_net_carrier_is_up(g_net.ifname);
+
+    if (!carrier) {
+        /* The station did not reassociate on its own; give wpa_supplicant a
+         * bounded number of fresh starts instead of waiting forever. */
+        if (g_net.resume_wpa_restarts < PLAYOS_RESUME_WPA_MAX_RESTARTS &&
+            g_net.wpa_pid > 0 &&
+            now - g_net.resume_started_ms >= PLAYOS_RESUME_WPA_GRACE_MS &&
+            (g_net.resume_last_wpa_kill_ms == 0 ||
+             now - g_net.resume_last_wpa_kill_ms >= PLAYOS_RESUME_WPA_RETRY_MS)) {
+            g_net.resume_wpa_restarts++;
+            g_net.resume_last_wpa_kill_ms = now;
+            playos_log_write(s, "net",
+                             "post-resume: no carrier after %.1fs - restarting wpa_supplicant (attempt %d)",
+                             (double)(now - g_net.resume_started_ms) / 1000.0,
+                             g_net.resume_wpa_restarts);
+            kill(g_net.wpa_pid, SIGTERM);
+        }
+        return;
+    }
+
+    if (g_net.dhcpcd_pid > 0) {
+        if (now - g_net.resume_last_spawn_ms < PLAYOS_RESUME_DHCPCD_STALL_MS)
+            return;
+        if (g_net.resume_dhcpcd_attempts >= PLAYOS_RESUME_DHCPCD_MAX) {
+            g_net.resume_pending = 0;
+            playos_log_write(s, "net",
+                             "post-resume: no IPv4/default route after %d dhcpcd attempts - giving up",
+                             g_net.resume_dhcpcd_attempts);
+            return;
+        }
+        playos_log_write(s, "net",
+                         "post-resume: no IPv4/default route %.1fs after dhcpcd start - restarting dhcpcd (attempt %d)",
+                         (double)(now - g_net.resume_last_spawn_ms) / 1000.0,
+                         g_net.resume_dhcpcd_attempts + 1);
+        g_net.resume_last_spawn_ms = now;
+        kill(g_net.dhcpcd_pid, SIGTERM);
+        return;
+    }
+
+    if (g_net.resume_dhcpcd_attempts >= PLAYOS_RESUME_DHCPCD_MAX) {
+        g_net.resume_pending = 0;
+        playos_log_write(s, "net",
+                         "post-resume: DHCP recovery gave up after %d attempts",
+                         g_net.resume_dhcpcd_attempts);
+        return;
+    }
+    if (g_net.resume_last_spawn_ms > 0 &&
+        now - g_net.resume_last_spawn_ms < PLAYOS_RESUME_RESPAWN_GAP_MS)
+        return;
+
+    g_net.resume_dhcpcd_attempts++;
+    g_net.resume_last_spawn_ms = now;
+    playos_log_write(s, "net",
+                     "post-resume: carrier up - starting dhcpcd (attempt %d)",
+                     g_net.resume_dhcpcd_attempts);
+    spawn_dhcpcd(s);
 }
 
 void playos_supervisor_network_exited(struct playos_init_state *s, pid_t pid,
@@ -398,6 +502,11 @@ void playos_supervisor_network_exited(struct playos_init_state *s, pid_t pid,
         playos_log_write(s, "net", "dhcpcd exited: code=%d signal=%d",
                          exit_code, signal_num);
         g_net.dhcpcd_pid = 0;
+
+        /* S97: during post-resume recovery the tick owns when dhcpcd comes
+         * back — it must wait for the station's carrier first. */
+        if (g_net.resume_pending)
+            return;
 
         if (net_should_restart(&g_net.dhcpcd_restarts)) {
             usleep(PLAYOS_NET_RESTART_DELAY_MS * 1000);

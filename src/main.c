@@ -697,6 +697,8 @@ int main(void)
             /* Idempotent: starts the network stack once the radio's interface
              * exists (mt7921e probes asynchronously, after the first call). */
             playos_supervisor_start_network(s);
+            /* S97: health-driven DHCP recovery after s2idle resume. */
+            playos_supervisor_network_tick(s);
         }
 
         /* Loop start time for the time-based one-shot ticks below. The loop
