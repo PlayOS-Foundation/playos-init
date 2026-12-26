@@ -337,6 +337,35 @@ void playos_supervisor_start_network(struct playos_init_state *s)
     playos_log_write(s, "net", "network stack started (if=%s)", g_net.ifname);
 }
 
+void playos_supervisor_network_resume(struct playos_init_state *s)
+{
+    if (!s || !g_net.started || !g_net.ifname[0])
+        return;
+
+    if (g_net.dhcpcd_pid <= 0) {
+        playos_log_write(s, "net",
+                         "post-resume: dhcpcd not running; starting on %s",
+                         g_net.ifname);
+        spawn_dhcpcd(s);
+        return;
+    }
+
+    playos_log_write(s, "net",
+                     "post-resume: restarting dhcpcd on %s for DHCP rebind",
+                     g_net.ifname);
+    g_net.dhcpcd_restarts.count = 0;
+    if (kill(g_net.dhcpcd_pid, SIGTERM) != 0) {
+        if (errno == ESRCH) {
+            g_net.dhcpcd_pid = 0;
+            spawn_dhcpcd(s);
+        } else {
+            playos_log_write(s, "net",
+                             "post-resume: dhcpcd signal failed: %s",
+                             strerror(errno));
+        }
+    }
+}
+
 void playos_supervisor_network_exited(struct playos_init_state *s, pid_t pid,
                                       int exit_code, int signal_num)
 {

@@ -23,6 +23,7 @@
 #include "playos-init/shutdown.h"
 #include "playos-init/time_sync.h"
 #include "playos-init/suspend_util.h"
+#include "playos-init/supervisor.h"
 
 /* IPC framing/type constants (bundled from playos-runtime) */
 #include "ipc.h"
@@ -166,6 +167,11 @@ void playos_suspend(struct playos_init_state *s)
                              "s2idle suspend entered/completed (mem_sleep=%s)",
                              mem_sleep);
             playos_log_write(s, "shutdown", "system resumed");
+
+            /* Sprint 97: the Wi-Fi link reassociates after s2idle, but the
+             * running dhcpcd can stay stuck without an IPv4 lease/route.
+             * Deliberately restart it so DHCP rebinds (it is supervised). */
+            playos_supervisor_network_resume(s);
 
             /* Sprint 47: the kernel corrects the clock from the persistent
              * clock on resume; verify it is still plausible and re-sync when
