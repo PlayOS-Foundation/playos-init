@@ -33,6 +33,7 @@
 #include "playos-init/supervisor.h"
 #include "playos-init/ipc_handler.h"
 #include "playos-init/thermal.h"
+#include "playos-init/hwpolicy.h"
 #include "playos-init/device_profile.h"
 #include "playos-init/recovery.h"
 #include "playos-init/time_sync.h"
@@ -524,6 +525,9 @@ int main(void)
     playos_boot_mark("/data mount done");
     playos_thermal_init(s);
 
+    /* Sprint 98: apply persisted battery limit / TDP preset / panel overdrive. */
+    playos_hwpolicy_boot_apply(s);
+
     /* Sprint 88: installed device profile identity + hash for boot log/status */
     playos_device_profile_init(s);
 
@@ -694,6 +698,8 @@ int main(void)
             last_housekeeping_ms = housekeeping_now_ms;
             playos_supervisor_lifecycle_tick(s);
             playos_thermal_tick(s);
+            /* S98: re-apply the persisted TDP preset if AC/DC changed. */
+            playos_hwpolicy_tick(s);
             /* Idempotent: starts the network stack once the radio's interface
              * exists (mt7921e probes asynchronously, after the first call). */
             playos_supervisor_start_network(s);

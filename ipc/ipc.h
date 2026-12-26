@@ -89,6 +89,7 @@ extern "C" {
 /* ── Power / thermal (Sprint 9) ─────────────────────────────── */
 /* game/overlay → init */
 #define PLAYOS_IPC_TYPE_SET_PERF_PROFILE       "SetPerfProfile"
+#define PLAYOS_IPC_TYPE_SET_HARDWARE_POLICY    "SetHardwarePolicy"
 #define PLAYOS_IPC_TYPE_SUSPEND                "Suspend"
 /* init → shell (async events) */
 #define PLAYOS_IPC_TYPE_THERMAL_STATE_CHANGED  "ThermalStateChanged"

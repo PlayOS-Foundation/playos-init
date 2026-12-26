@@ -28,6 +28,7 @@
 #include "playos-init/shutdown.h"
 #include "playos-init/supervisor.h"
 #include "playos-init/thermal.h"
+#include "playos-init/hwpolicy.h"
 #include "playos-init/boot_slot.h"
 #include "playos-init/update.h"
 #include "playos-init/update_client.h"
@@ -275,6 +276,114 @@ static void relay_network_request(struct playos_init_state *s, int client_fd,
     /* Pass the reply through untouched — init does not interpret it. */
     if (write(client_fd, buf, (size_t)n) != n)
         playos_log_write(s, "net", "relay reply write failed");
+}
+
+
+static int json_ll_field(const char *json, const char *key, long long *out);
+static void send_raw_json(int client_fd, const char *json, size_t len);
+
+/* ── SetHardwarePolicy (Sprint 98) ──────────────────────────────────────
+ * Exactly one field per request: battery_limit (number 60/80/100),
+ * tdp_preset (string auto|low|balanced|performance) or panel_overdrive
+ * (number 0/1). Validation and sysfs writes happen in hwpolicy.c. */
+static int
+json_has_key(const char *json, const char *key)
+{
+    char pattern[64];
+
+    if (!json || !key)
+        return 0;
+    if (snprintf(pattern, sizeof(pattern), "\"%s\"", key) >=
+        (int)sizeof(pattern))
+        return 0;
+    return strstr(json, pattern) != NULL;
+}
+
+static void
+send_hwpolicy_reply(int client_fd, int accepted, const char *reason)
+{
+    char json[192];
+    int len;
+
+    if (accepted)
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"accepted\":true}",
+                       PLAYOS_IPC_PROTOCOL_VERSION,
+                       PLAYOS_IPC_TYPE_SET_HARDWARE_POLICY);
+    else
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"accepted\":false,"
+                       "\"reason\":\"%s\"}",
+                       PLAYOS_IPC_PROTOCOL_VERSION,
+                       PLAYOS_IPC_TYPE_SET_HARDWARE_POLICY,
+                       reason ? reason : "error");
+    if (len > 0 && (size_t)len < sizeof(json))
+        send_raw_json(client_fd, json, (size_t)len);
+}
+
+static void
+handle_set_hardware_policy(struct playos_init_state *s, int client_fd,
+                           const char *json)
+{
+    int has_bat = json_has_key(json, "battery_limit");
+    int has_tdp = json_has_key(json, "tdp_preset");
+    int has_ovr = json_has_key(json, "panel_overdrive");
+    char reason[32] = {0};
+    char val[64] = "?";
+    const char *field = "?";
+    int rc = -1;
+
+    if (has_bat + has_tdp + has_ovr != 1) {
+        snprintf(reason, sizeof(reason), "invalid");
+    } else if (has_bat) {
+        long long v = 0;
+
+        field = "battery_limit";
+        if (json_ll_field(json, "battery_limit", &v) != 0 ||
+            playos_hwpolicy_parse_battery((long)v, NULL) != 0) {
+            snprintf(reason, sizeof(reason), "invalid");
+        } else {
+            snprintf(val, sizeof(val), "%lld", v);
+            rc = playos_hwpolicy_apply_battery("/sys", (long)v,
+                                               reason, sizeof(reason));
+        }
+    } else if (has_tdp) {
+        field = "tdp_preset";
+        if (json_string_field(json, "tdp_preset", val, sizeof(val)) < 0 ||
+            !playos_hwpolicy_preset_valid(val)) {
+            snprintf(reason, sizeof(reason), "invalid");
+        } else if (strcmp(val, "performance") == 0 &&
+                   s->thermal_state >= PLAYOS_THERMAL_STATE_HOT) {
+            snprintf(reason, sizeof(reason), "thermal_denied");
+        } else {
+            rc = playos_hwpolicy_apply_tdp("/sys", val,
+                                           reason, sizeof(reason));
+        }
+    } else if (has_ovr) {
+        long long v = 0;
+
+        field = "panel_overdrive";
+        if (json_ll_field(json, "panel_overdrive", &v) != 0 ||
+            playos_hwpolicy_parse_overdrive((long)v, NULL) != 0) {
+            snprintf(reason, sizeof(reason), "invalid");
+        } else {
+            snprintf(val, sizeof(val), "%lld", v);
+            rc = playos_hwpolicy_apply_overdrive("/sys", (long)v,
+                                                 reason, sizeof(reason));
+        }
+    }
+
+    if (rc == 0) {
+        playos_log_write(s, "hwpolicy", "SetHardwarePolicy %s=%s accepted",
+                         field, val);
+        send_hwpolicy_reply(client_fd, 1, NULL);
+    } else {
+        if (!reason[0])
+            snprintf(reason, sizeof(reason), "error");
+        playos_log_write(s, "hwpolicy", "SetHardwarePolicy %s=%s rejected (%s)",
+                         field, val, reason);
+        send_hwpolicy_reply(client_fd, 0, reason);
+    }
 }
 
 /*
@@ -1415,6 +1524,13 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         }
 
         playos_log_write(s, "ipc", "FactoryReset complete");
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    /* ── SetHardwarePolicy (Sprint 98) ──────────────────────── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_SET_HARDWARE_POLICY) == 0) {
+        handle_set_hardware_policy(s, client_fd, msg.json_raw);
         playos_ipc_message_free(&msg);
         return 0;
     }

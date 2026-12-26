@@ -35,6 +35,7 @@ set(PLAYOS_INIT_SOURCES
     src/ipc_handler.c
     src/audio_debug.c
     src/thermal.c
+    src/hwpolicy.c
     src/perf_profile.c
     src/device_profile.c
     src/hwmon_names.c
@@ -73,6 +74,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/suspend_util.h
     include/playos-init/net_health.h
     include/playos-init/thermal.h
+    include/playos-init/hwpolicy.h
     include/playos-init/perf_profile.h
     include/playos-init/device_profile.h
     include/playos-init/recovery.h
@@ -225,6 +227,15 @@ if(BUILD_TESTS)
     target_include_directories(test_net_health PRIVATE include)
     target_compile_options(test_net_health PRIVATE -Wall -Wextra)
     add_test(NAME net_health COMMAND test_net_health)
+
+    # Sprint 98: hardware policy validation/mapping/apply
+    add_executable(test_hwpolicy
+        tests/host/test_hwpolicy.c
+        src/hwpolicy.c
+    )
+    target_include_directories(test_hwpolicy PRIVATE include)
+    target_compile_options(test_hwpolicy PRIVATE -Wall -Wextra)
+    add_test(NAME hwpolicy COMMAND test_hwpolicy)
 
     add_executable(test_cmdline
         tests/host/test_cmdline.c
