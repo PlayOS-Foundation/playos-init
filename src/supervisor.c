@@ -625,9 +625,9 @@ static void network_restart_internal(struct playos_init_state *s,
         g_net.boot_probe_next_ms = 0;
     }
 
-    network_kill_pid(s, "playos-net", g_net.net_pid);
     network_kill_pid(s, "wpa_supplicant", g_net.wpa_pid);
     network_kill_pid(s, "dhcpcd", g_net.dhcpcd_pid);
+    network_kill_pid(s, "playos-net", g_net.net_pid);
 }
 
 int playos_supervisor_network_restart(struct playos_init_state *s)

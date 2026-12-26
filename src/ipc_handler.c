@@ -368,14 +368,6 @@ static void handle_dev_command(struct playos_init_state *s, int client_fd,
         }
         playos_log_write(s, "dev", "%s -> %s", type,
                          accepted ? "accepted" : reason);
-    } else if (strcmp(type, PLAYOS_IPC_TYPE_DEV_RESTART_NETWORK) == 0) {
-        if (playos_supervisor_network_restart(s) == 0) {
-            accepted = 1;
-        } else {
-            reason = "unsupported";
-        }
-        playos_log_write(s, "dev", "%s -> %s", type,
-                         accepted ? "accepted" : reason);
     } else {
         reason = "invalid";
     }
@@ -1632,6 +1624,18 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         return 0;
     }
 
+    /* ── Network stack restart (Sprint 114; Network screen) ─── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_NETWORK_RESTART) == 0) {
+        int ok = playos_supervisor_network_restart(s) == 0;
+        playos_log_write(s, "net", "%s -> %s",
+                         PLAYOS_IPC_TYPE_NETWORK_RESTART,
+                         ok ? "accepted" : "unsupported");
+        send_dev_reply(client_fd, PLAYOS_IPC_TYPE_NETWORK_RESTART, ok,
+                       ok ? NULL : "unsupported");
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
     /* ── Developer companion (Sprint 114, dev images only) ──── */
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_STATUS) == 0) {
         handle_dev_status(s, client_fd);
@@ -1641,8 +1645,7 @@ static int handle_message(struct playos_init_state *s, int client_fd,
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_SET_SSH) == 0 ||
         strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_RESTART_SSH) == 0 ||
         strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_SET_DEVD) == 0 ||
-        strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_RESTART_DEVD) == 0 ||
-        strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_RESTART_NETWORK) == 0) {
+        strcmp(msg.type, PLAYOS_IPC_TYPE_DEV_RESTART_DEVD) == 0) {
         handle_dev_command(s, client_fd, msg.type, msg.json_raw);
         playos_ipc_message_free(&msg);
         return 0;

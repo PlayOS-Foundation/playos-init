@@ -102,7 +102,6 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_DEV_RESTART_SSH     "DevRestartSsh"
 #define PLAYOS_IPC_TYPE_DEV_SET_DEVD        "DevSetDevd"
 #define PLAYOS_IPC_TYPE_DEV_RESTART_DEVD    "DevRestartDevd"
-#define PLAYOS_IPC_TYPE_DEV_RESTART_NETWORK "DevRestartNetwork"
 
 /* ── System time (Sprint 47, ADR-0017) ────────────────────── */
 /* shell/devd -> init; replies come back on the same connection like QueryStatus */
@@ -166,6 +165,9 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_NETWORK_STATUS_REPORT  "NetworkStatusReport"
 /* playos-net → shell (async) */
 #define PLAYOS_IPC_TYPE_NETWORK_STATE_CHANGED  "NetworkStateChanged"
+/* shell → init: full supervised Wi-Fi/network stack restart (S114) */
+#define PLAYOS_IPC_TYPE_NETWORK_RESTART         "NetworkRestart"
+
 /* shell/devd → init → playos-net: delete a stored profile (Sprint 48) */
 #define PLAYOS_IPC_TYPE_FORGET_NETWORK         "ForgetNetwork"
 #define PLAYOS_IPC_TYPE_FORGET_NETWORK_ACK     "ForgetNetworkAck"
