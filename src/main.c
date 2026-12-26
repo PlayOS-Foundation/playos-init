@@ -708,6 +708,8 @@ int main(void)
             playos_supervisor_start_network(s);
             /* S97: health-driven DHCP recovery after s2idle resume. */
             playos_supervisor_network_tick(s);
+            /* S99: private D-Bus + BlueZ + playos-bt once an hci* appears. */
+            playos_supervisor_bt_tick(s);
         }
 
         /* Loop start time for the time-based one-shot ticks below. The loop

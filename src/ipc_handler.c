@@ -236,18 +236,20 @@ send_simple_ack(int client_fd, const char *type)
  * never opens the bridge socket, and a game can reach neither one.
  */
 #define PLAYOS_NET_BRIDGE_SOCK  "/run/playos/net/bridge.sock"
+#define PLAYOS_BT_BRIDGE_SOCK   "/run/playos/bt/bridge.sock"
 
-static void relay_network_request(struct playos_init_state *s, int client_fd,
-                                  const struct playos_ipc_message *msg)
+static void relay_bridge_request(struct playos_init_state *s, int client_fd,
+                                 const struct playos_ipc_message *msg,
+                                 const char *sock_path, const char *tag)
 {
     static char buf[sizeof(struct playos_ipc_frame) + PLAYOS_IPC_MAX_BODY];
 
-    int fd = playos_ipc_client_connect(PLAYOS_NET_BRIDGE_SOCK);
+    int fd = playos_ipc_client_connect(sock_path);
     if (fd < 0) {
-        /* wpa_supplicant/playos-net may still be starting — tell the caller
-         * rather than silently dropping the request. */
-        playos_log_write(s, "net", "bridge unreachable (%s): %s",
-                         PLAYOS_NET_BRIDGE_SOCK, strerror(errno));
+        /* The bridge may still be starting — tell the caller rather than
+         * silently dropping the request. */
+        playos_log_write(s, tag, "bridge unreachable (%s): %s",
+                         sock_path, strerror(errno));
 
         struct playos_ipc_message err;
         if (playos_ipc_message_from_type(PLAYOS_IPC_PROTOCOL_VERSION, "Error",
@@ -259,7 +261,7 @@ static void relay_network_request(struct playos_init_state *s, int client_fd,
     }
 
     if (playos_ipc_frame_write(fd, msg) != 0) {
-        playos_log_write(s, "net", "relay write to bridge failed");
+        playos_log_write(s, tag, "relay write to bridge failed");
         close(fd);
         return;
     }
@@ -269,13 +271,26 @@ static void relay_network_request(struct playos_init_state *s, int client_fd,
     close(fd);
 
     if (n <= 0) {
-        playos_log_write(s, "net", "no reply from the bridge");
+        playos_log_write(s, tag, "no reply from the bridge");
         return;
     }
 
     /* Pass the reply through untouched — init does not interpret it. */
     if (write(client_fd, buf, (size_t)n) != n)
-        playos_log_write(s, "net", "relay reply write failed");
+        playos_log_write(s, tag, "relay reply write failed");
+}
+
+static void relay_network_request(struct playos_init_state *s, int client_fd,
+                                  const struct playos_ipc_message *msg)
+{
+    relay_bridge_request(s, client_fd, msg, PLAYOS_NET_BRIDGE_SOCK, "net");
+}
+
+/* S99: Bluetooth requests follow the same relay pattern as Wi-Fi (ADR-0025). */
+static void relay_bluetooth_request(struct playos_init_state *s, int client_fd,
+                                    const struct playos_ipc_message *msg)
+{
+    relay_bridge_request(s, client_fd, msg, PLAYOS_BT_BRIDGE_SOCK, "bt");
 }
 
 
@@ -1034,6 +1049,20 @@ static int handle_message(struct playos_init_state *s, int client_fd,
         return 0;
     }
 
+    /* ── Bluetooth (Sprint 99, ADR-0025) ─────────────────────── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_BT_STATUS) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_BT_SET_POWERED) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_BT_START_DISCOVERY) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_BT_STOP_DISCOVERY) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_BT_PAIR) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_BT_CONNECT) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_BT_DISCONNECT) == 0 ||
+        strcmp(msg.type, PLAYOS_IPC_TYPE_BT_FORGET) == 0) {
+        relay_bluetooth_request(s, client_fd, &msg);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
     /* ── Local user profiles (Sprint 21) ─────────────────────── */
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_LIST_PROFILES) == 0 ||
         strcmp(msg.type, PLAYOS_IPC_TYPE_CREATE_PROFILE) == 0 ||
@@ -1561,13 +1590,22 @@ static int handle_message(struct playos_init_state *s, int client_fd,
             }
         }
         if (erase_config) {
+            /* S99: stop the Bluetooth stack before wiping its storage so
+             * BlueZ cannot recreate files mid-erase; resume after. */
+            playos_supervisor_bt_stop(s);
             playos_log_write(s, "ipc", "FactoryReset: erasing /data/config");
             if (rmtree("/data/config") != 0) {
                 playos_log_write(s, "ipc",
                                  "FactoryReset: failed to reset /data/config");
             }
+            playos_log_write(s, "ipc", "FactoryReset: erasing /data/bluetooth");
+            if (rmtree("/data/bluetooth") != 0) {
+                playos_log_write(s, "ipc",
+                                 "FactoryReset: failed to reset /data/bluetooth");
+            }
             /* S114: dev service enable files live in /data/config → defaults. */
             playos_supervisor_dev_reset_defaults(s);
+            playos_supervisor_bt_resume(s);
         }
 
         /* Sprint 10: act on games/saves/logs. Each rmtree() recreates the

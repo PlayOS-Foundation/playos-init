@@ -1892,6 +1892,7 @@ int playos_data_create_dirs(void)
         "/data/downloads",
         "/data/updates",
         "/data/config",
+        "/data/bluetooth",
         NULL
     };
 
@@ -1903,6 +1904,13 @@ int playos_data_create_dirs(void)
             return -1;
         }
     }
+
+    /* S99: BlueZ link keys live only under /data/bluetooth and must stay
+     * root-only, unlike the directory default above. */
+    if (chmod("/data/bluetooth", 0700) != 0 && errno != ENOENT)
+        dprintf(STDERR_FILENO,
+                "playos-init: chmod /data/bluetooth failed: %s\n",
+                strerror(errno));
 
     /* Validate the schema version on every mount; a fresh marker (return 1)
      * means first boot, so seed the shipped games into the new /data. */

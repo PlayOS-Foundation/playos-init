@@ -85,6 +85,17 @@ void playos_supervisor_network_tick(struct playos_init_state *state);
  * network stack is not running. */
 int playos_supervisor_network_restart(struct playos_init_state *state);
 
+/* S99: private trusted D-Bus + BlueZ + playos-bt supervision (ADR-0025).
+ * The stack starts only after a Bluetooth controller (hci*) appears; QEMU and
+ * Intel images have none and never start it. */
+void playos_supervisor_bt_tick(struct playos_init_state *state);
+void playos_supervisor_bt_exited(struct playos_init_state *state, pid_t pid,
+                                 int exit_code, int signal);
+/* FactoryReset (erase_config): stop the stack before wiping /data/bluetooth
+ * and restart it afterwards. Both are safe when the stack never started. */
+void playos_supervisor_bt_stop(struct playos_init_state *state);
+void playos_supervisor_bt_resume(struct playos_init_state *state);
+
 /* S114: developer-only services (SSH bring-up and dev companion). */
 #define PLAYOS_DEV_SERVICE_SSH  0
 #define PLAYOS_DEV_SERVICE_DEVD 1

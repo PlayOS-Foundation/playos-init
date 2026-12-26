@@ -173,6 +173,17 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_FORGET_NETWORK_ACK     "ForgetNetworkAck"
 #define PLAYOS_IPC_TYPE_FORGET_NETWORK_ERROR   "ForgetNetworkError"
 
+/* ── Bluetooth (Sprint 99, ADR-0025) ────────────────────────── */
+#define PLAYOS_IPC_TYPE_BT_STATUS           "BtStatus"
+#define PLAYOS_IPC_TYPE_BT_STATUS_REPORT    "BtStatusReport"
+#define PLAYOS_IPC_TYPE_BT_SET_POWERED      "BtSetPowered"
+#define PLAYOS_IPC_TYPE_BT_START_DISCOVERY  "BtStartDiscovery"
+#define PLAYOS_IPC_TYPE_BT_STOP_DISCOVERY   "BtStopDiscovery"
+#define PLAYOS_IPC_TYPE_BT_PAIR             "BtPair"
+#define PLAYOS_IPC_TYPE_BT_CONNECT          "BtConnect"
+#define PLAYOS_IPC_TYPE_BT_DISCONNECT       "BtDisconnect"
+#define PLAYOS_IPC_TYPE_BT_FORGET           "BtForget"
+
 /* ── Text entry / OSK (Sprint 17, ADR-0013) ──────────────────────────────────
  * A client asks for text; playos-overlay renders the keyboard and owns the edit
  * buffer; only the committed string crosses back, to the requester. Trusted clients

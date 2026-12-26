@@ -20,6 +20,9 @@
 #include <dirent.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <grp.h>
 
 #include "playos-init/init.h"
 #include "playos-init/supervisor.h"
@@ -851,6 +854,420 @@ void playos_supervisor_network_exited(struct playos_init_state *s, pid_t pid,
     }
 }
 
+
+/* ── S99: Bluetooth stack on a private trusted D-Bus (ADR-0025) ──────
+ * bluetoothd needs D-Bus. PlayOS has no system bus and no systemd, so init
+ * runs Buildroot's dbus-daemon on a private socket under /run/playos/dbus
+ * (root:playos-trusted, 0660), then bluetoothd and the playos-bt bridge.
+ * The whole chain starts only once a controller (hci*) is present: the
+ * QEMU/Intel images have none and start nothing. */
+
+#define PLAYOS_BT_WINDOW_S          60
+#define PLAYOS_BT_MAX_RESTARTS      5
+#define PLAYOS_BT_MAX_WAIT_TICKS    45
+#define PLAYOS_BT_MAX_SOCKET_TICKS  10
+#define PLAYOS_BT_DBUS_DIR          "/run/playos/dbus"
+#define PLAYOS_BT_DBUS_CONF         "/run/playos/dbus.conf"
+#define PLAYOS_BT_DBUS_SOCK         "/run/playos/dbus/system_bus_socket"
+#define PLAYOS_BT_DBUS_SERVICES     "/run/playos/dbus/services"
+#define PLAYOS_BT_DBUS_ADDR         "unix:path=/run/playos/dbus/system_bus_socket"
+#define PLAYOS_BT_DBUS_DAEMON       "/usr/bin/dbus-daemon"
+#define PLAYOS_BT_BLUETOOTHD        "/usr/libexec/bluetooth/bluetoothd"
+#define PLAYOS_BT_BRIDGE            "/usr/bin/playos-bt"
+#define PLAYOS_BT_DATA_DIR          "/data/bluetooth"
+#define PLAYOS_BT_TRUSTED_GID       1000
+
+struct playos_bt_sup {
+    pid_t dbus_pid;
+    pid_t bluetoothd_pid;
+    pid_t bridge_pid;
+    struct playos_restart_info dbus_restarts;
+    struct playos_restart_info bluetoothd_restarts;
+    struct playos_restart_info bridge_restarts;
+    int checked;
+    int supported;
+    int started;
+    int chain_up;
+    int wait_ticks;
+    int socket_ticks;
+    int stop_requested;
+};
+
+static struct playos_bt_sup g_bt;
+
+static int bt_hci_present(void)
+{
+    DIR *d = opendir("/sys/class/bluetooth");
+    struct dirent *e;
+    int found = 0;
+
+    if (!d)
+        return 0;
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "hci", 3) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+static void bt_ensure_machine_id(void)
+{
+    unsigned char rnd[16];
+    char hex[33];
+    int rfd, out;
+
+    mkdir("/tmp", 0755);
+    mkdir("/tmp/dbus", 0755);
+    if (access("/tmp/dbus/machine-id", F_OK) == 0)
+        return;
+
+    /* Prefer the image's machine-id when present. */
+    {
+        FILE *in = fopen("/etc/machine-id", "r");
+        if (in) {
+            char line[64];
+            out = -1;
+            if (fgets(line, sizeof(line), in) != NULL) {
+                int fd = open("/tmp/dbus/machine-id",
+                              O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (fd >= 0) {
+                    size_t len = strlen(line);
+                    out = (write(fd, line, len) == (ssize_t)len) ? 0 : -1;
+                    close(fd);
+                }
+            }
+            fclose(in);
+            if (out == 0)
+                return;
+        }
+    }
+
+    /* Otherwise persist a random UUID so the bus identity is stable across
+     * restarts of dbus-daemon within this boot. */
+    rfd = open("/dev/urandom", O_RDONLY);
+    if (rfd < 0)
+        return;
+    out = (read(rfd, rnd, sizeof(rnd)) == (ssize_t)sizeof(rnd)) ? 0 : -1;
+    close(rfd);
+    if (out != 0)
+        return;
+    for (int i = 0; i < 16; i++)
+        snprintf(hex + i * 2, 3, "%02x", rnd[i]);
+    hex[32] = '\n';
+    {
+        int fd = open("/tmp/dbus/machine-id", O_WRONLY | O_CREAT | O_TRUNC,
+                      0644);
+        if (fd >= 0) {
+            (void)!write(fd, hex, 33);
+            close(fd);
+        }
+    }
+}
+
+static void bt_prepare(struct playos_init_state *s)
+{
+    static const char conf[] =
+        "<!DOCTYPE busconfig PUBLIC "
+        "\"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" "
+        "\"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"
+        "<busconfig>\n"
+        "  <type>system</type>\n"
+        "  <listen>" PLAYOS_BT_DBUS_ADDR "</listen>\n"
+        "  <auth>EXTERNAL</auth>\n"
+        "  <servicedir>" PLAYOS_BT_DBUS_SERVICES "</servicedir>\n"
+        "  <include ignore_missing=\"yes\">"
+        "/usr/share/dbus-1/system.d/bluetooth.conf</include>\n"
+        "  <policy user=\"root\">\n"
+        "    <allow own=\"*\"/>\n"
+        "    <allow send_destination=\"*\" eavesdrop=\"true\"/>\n"
+        "    <allow eavesdrop=\"true\"/>\n"
+        "  </policy>\n"
+        "</busconfig>\n";
+    FILE *f;
+
+    mkdir("/run/playos", 0755);
+    if (mkdir(PLAYOS_BT_DBUS_DIR, 0770) != 0 && errno != EEXIST)
+        playos_log_write(s, "bt", "mkdir %s failed: %s",
+                         PLAYOS_BT_DBUS_DIR, strerror(errno));
+    chown(PLAYOS_BT_DBUS_DIR, 0, PLAYOS_BT_TRUSTED_GID);
+    chmod(PLAYOS_BT_DBUS_DIR, 0770);
+    if (mkdir(PLAYOS_BT_DBUS_SERVICES, 0755) != 0 && errno != EEXIST)
+        playos_log_write(s, "bt", "mkdir %s failed: %s",
+                         PLAYOS_BT_DBUS_SERVICES, strerror(errno));
+    if (mkdir(PLAYOS_BT_DATA_DIR, 0700) != 0 && errno != EEXIST)
+        playos_log_write(s, "bt", "mkdir %s failed: %s",
+                         PLAYOS_BT_DATA_DIR, strerror(errno));
+    chmod(PLAYOS_BT_DATA_DIR, 0700);
+
+    bt_ensure_machine_id();
+
+    f = fopen(PLAYOS_BT_DBUS_CONF, "we");
+    if (!f) {
+        playos_log_write(s, "bt", "cannot write %s: %s", PLAYOS_BT_DBUS_CONF,
+                         strerror(errno));
+        return;
+    }
+    fputs(conf, f);
+    fclose(f);
+    chmod(PLAYOS_BT_DBUS_CONF, 0600);
+}
+
+static void spawn_bt_dbus(struct playos_init_state *s)
+{
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        playos_log_write(s, "bt", "dbus-daemon fork failed: %s",
+                         strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        /* Keep uid 0 (policy matches user root) but make the socket group
+         * playos-trusted and 0660; the directory is 0770 root:playos-trusted. */
+        (void)setgroups(0, NULL);
+        (void)setgid(PLAYOS_BT_TRUSTED_GID);
+        umask(0117);
+        child_log_redirect("/data/log/dbus-daemon-stderr.log");
+        execl(PLAYOS_BT_DBUS_DAEMON, "dbus-daemon",
+              "--config-file=" PLAYOS_BT_DBUS_CONF,
+              "--nofork", "--nopidfile", (char *)NULL);
+        _exit(127);
+    }
+    g_bt.dbus_pid = pid;
+    playos_log_write(s, "bt", "private dbus-daemon launched (PID %d)", pid);
+}
+
+static void spawn_bt_bluetoothd(struct playos_init_state *s)
+{
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        playos_log_write(s, "bt", "bluetoothd fork failed: %s",
+                         strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        child_log_redirect("/data/log/bluetoothd-stderr.log");
+        setenv("DBUS_SYSTEM_BUS_ADDRESS", PLAYOS_BT_DBUS_ADDR, 1);
+        execl(PLAYOS_BT_BLUETOOTHD, "bluetoothd", "--nodetach", (char *)NULL);
+        _exit(127);
+    }
+    g_bt.bluetoothd_pid = pid;
+    playos_log_write(s, "bt", "bluetoothd launched (PID %d)", pid);
+}
+
+static void spawn_bt_bridge(struct playos_init_state *s)
+{
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        playos_log_write(s, "bt", "playos-bt fork failed: %s",
+                         strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        child_log_redirect("/data/log/playos-bt-stderr.log");
+        setenv("DBUS_SYSTEM_BUS_ADDRESS", PLAYOS_BT_DBUS_ADDR, 1);
+        execl(PLAYOS_BT_BRIDGE, "playos-bt", (char *)NULL);
+        _exit(127);
+    }
+    g_bt.bridge_pid = pid;
+    playos_log_write(s, "bt", "playos-bt launched (PID %d)", pid);
+}
+
+void playos_supervisor_bt_tick(struct playos_init_state *s)
+{
+    if (!s)
+        return;
+    if (!g_bt.checked) {
+        g_bt.checked = 1;
+        g_bt.supported =
+            access(PLAYOS_BT_DBUS_DAEMON, X_OK) == 0 &&
+            access(PLAYOS_BT_BLUETOOTHD, X_OK) == 0 &&
+            access(PLAYOS_BT_BRIDGE, X_OK) == 0;
+        if (!g_bt.supported)
+            playos_log_write(s, "bt",
+                             "bluetooth stack not installed in this image");
+    }
+    if (!g_bt.supported || g_bt.stop_requested || g_bt.started)
+        return;
+
+    if (s->install_mode || s->recovery_mode) {
+        g_bt.started = 1;
+        playos_log_write(s, "bt",
+                         "bluetooth stack not started (install/recovery)");
+        return;
+    }
+
+    if (!g_bt.chain_up) {
+        if (!bt_hci_present()) {
+            g_bt.wait_ticks++;
+            if (g_bt.wait_ticks == 1 || g_bt.wait_ticks % 10 == 0)
+                playos_log_write(s, "bt",
+                                 "waiting for a bluetooth adapter (attempt %d)",
+                                 g_bt.wait_ticks);
+            if (g_bt.wait_ticks >= PLAYOS_BT_MAX_WAIT_TICKS) {
+                g_bt.started = 1;
+                playos_log_write(s, "bt",
+                                 "no bluetooth adapter after %d tries - "
+                                 "bluetooth stack not started",
+                                 g_bt.wait_ticks);
+            }
+            return;
+        }
+        bt_prepare(s);
+        spawn_bt_dbus(s);
+        g_bt.chain_up = 1;
+        g_bt.socket_ticks = 0;
+        return;
+    }
+
+    if (access(PLAYOS_BT_DBUS_SOCK, F_OK) == 0) {
+        /* dbus-daemon creates its listen socket 0777 root:root regardless of
+         * umask; enforce the private trusted-zone mode before clients start.
+         * The directory is already 0770 root:playos-trusted. */
+        chown(PLAYOS_BT_DBUS_SOCK, 0, PLAYOS_BT_TRUSTED_GID);
+        chmod(PLAYOS_BT_DBUS_SOCK, 0660);
+        spawn_bt_bluetoothd(s);
+        spawn_bt_bridge(s);
+        g_bt.chain_up = 0;
+        g_bt.started = 1;
+        playos_log_write(s, "bt", "bluetooth stack started (private dbus + bluetoothd + playos-bt)");
+        return;
+    }
+    g_bt.socket_ticks++;
+    if (g_bt.socket_ticks >= PLAYOS_BT_MAX_SOCKET_TICKS) {
+        playos_log_write(s, "bt",
+                         "private dbus socket did not appear - restarting dbus-daemon");
+        g_bt.socket_ticks = 0;
+        g_bt.chain_up = 0;
+        if (g_bt.dbus_pid > 0)
+            kill(g_bt.dbus_pid, SIGTERM);
+    }
+}
+
+void playos_supervisor_bt_exited(struct playos_init_state *s, pid_t pid,
+                                 int exit_code, int signal_num)
+{
+    if (!s || pid == 0)
+        return;
+
+    if (g_bt.dbus_pid != 0 && pid == g_bt.dbus_pid) {
+        g_bt.dbus_restarts.last_exit_code = exit_code;
+        g_bt.dbus_restarts.last_signal = signal_num;
+        g_bt.dbus_pid = 0;
+        playos_log_write(s, "bt", "private dbus-daemon exited: code=%d signal=%d",
+                         exit_code, signal_num);
+        if (g_bt.stop_requested)
+            return;
+        if (g_bt.bluetoothd_pid > 0) {
+            kill(g_bt.bluetoothd_pid, SIGTERM);
+            g_bt.bluetoothd_pid = 0;
+        }
+        if (g_bt.bridge_pid > 0) {
+            kill(g_bt.bridge_pid, SIGTERM);
+            g_bt.bridge_pid = 0;
+        }
+        g_bt.chain_up = 0;
+        if (net_should_restart(&g_bt.dbus_restarts)) {
+            g_bt.started = 0;
+            g_bt.wait_ticks = 0;
+        } else {
+            g_bt.started = 1;
+            playos_log_write(s, "bt",
+                             "private dbus-daemon restart limit reached");
+        }
+        return;
+    }
+    if (g_bt.bluetoothd_pid != 0 && pid == g_bt.bluetoothd_pid) {
+        g_bt.bluetoothd_restarts.last_exit_code = exit_code;
+        g_bt.bluetoothd_restarts.last_signal = signal_num;
+        g_bt.bluetoothd_pid = 0;
+        playos_log_write(s, "bt", "bluetoothd exited: code=%d signal=%d",
+                         exit_code, signal_num);
+        if (g_bt.stop_requested)
+            return;
+        if (net_should_restart(&g_bt.bluetoothd_restarts)) {
+            usleep(1000 * 1000);
+            spawn_bt_bluetoothd(s);
+        } else {
+            playos_log_write(s, "bt", "bluetoothd restart limit reached");
+        }
+        return;
+    }
+    if (g_bt.bridge_pid != 0 && pid == g_bt.bridge_pid) {
+        g_bt.bridge_restarts.last_exit_code = exit_code;
+        g_bt.bridge_restarts.last_signal = signal_num;
+        g_bt.bridge_pid = 0;
+        playos_log_write(s, "bt", "playos-bt exited: code=%d signal=%d",
+                         exit_code, signal_num);
+        if (g_bt.stop_requested)
+            return;
+        if (net_should_restart(&g_bt.bridge_restarts)) {
+            usleep(1000 * 1000);
+            spawn_bt_bridge(s);
+        } else {
+            playos_log_write(s, "bt", "playos-bt restart limit reached");
+        }
+        return;
+    }
+}
+
+static void bt_kill_wait(pid_t pid, const char *name)
+{
+    if (pid <= 0)
+        return;
+    if (kill(pid, SIGTERM) != 0 && errno != ESRCH)
+        return;
+    for (int i = 0; i < 20; i++) {
+        int st;
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD))
+            return;
+        usleep(10 * 1000);
+    }
+    if (kill(pid, SIGKILL) != 0 && errno != ESRCH)
+        return;
+    (void)waitpid(pid, NULL, 0);
+    (void)name;
+}
+
+void playos_supervisor_bt_stop(struct playos_init_state *s)
+{
+    if (!s || !g_bt.supported)
+        return;
+    playos_log_write(s, "bt", "stopping bluetooth stack");
+    g_bt.stop_requested = 1;
+    bt_kill_wait(g_bt.bridge_pid, "playos-bt");
+    bt_kill_wait(g_bt.bluetoothd_pid, "bluetoothd");
+    bt_kill_wait(g_bt.dbus_pid, "dbus-daemon");
+    g_bt.bridge_pid = 0;
+    g_bt.bluetoothd_pid = 0;
+    g_bt.dbus_pid = 0;
+    g_bt.started = 0;
+    g_bt.chain_up = 0;
+    g_bt.wait_ticks = 0;
+    g_bt.socket_ticks = 0;
+}
+
+void playos_supervisor_bt_resume(struct playos_init_state *s)
+{
+    if (!s)
+        return;
+    playos_log_write(s, "bt", "resuming bluetooth stack");
+    g_bt.stop_requested = 0;
+    g_bt.started = 0;
+    g_bt.chain_up = 0;
+    g_bt.wait_ticks = 0;
+    g_bt.socket_ticks = 0;
+    memset(&g_bt.dbus_restarts, 0, sizeof(g_bt.dbus_restarts));
+    memset(&g_bt.bluetoothd_restarts, 0, sizeof(g_bt.bluetoothd_restarts));
+    memset(&g_bt.bridge_restarts, 0, sizeof(g_bt.bridge_restarts));
+}
+
 /* ── Zombie reaping ──────────────────────────────────────────────── */
 
 void playos_supervisor_reap_children(struct playos_init_state *s)
@@ -964,6 +1381,19 @@ void playos_supervisor_reap_children(struct playos_init_state *s)
                 signal_num = WTERMSIG(wstatus);
 
             playos_supervisor_network_exited(s, pid, exit_code, signal_num);
+        } else if ((g_bt.dbus_pid != 0 && pid == g_bt.dbus_pid) ||
+                   (g_bt.bluetoothd_pid != 0 && pid == g_bt.bluetoothd_pid) ||
+                   (g_bt.bridge_pid != 0 && pid == g_bt.bridge_pid)) {
+            /* Bluetooth stack (Sprint 99, ADR-0025) */
+            int exit_code = -1;
+            int signal_num = 0;
+
+            if (WIFEXITED(wstatus))
+                exit_code = WEXITSTATUS(wstatus);
+            if (WIFSIGNALED(wstatus))
+                signal_num = WTERMSIG(wstatus);
+
+            playos_supervisor_bt_exited(s, pid, exit_code, signal_num);
         } else {
             /* Unknown child — log and move on */
             playos_log_write(s, "sup", "reaped unknown child PID %d", pid);
