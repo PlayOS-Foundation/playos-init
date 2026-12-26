@@ -121,7 +121,7 @@ int
 main(void)
 {
     char root[] = "/tmp/playos-hwpolicy-XXXXXX";
-    char attrs[512], psu[512], path[512];
+    char attrs[1024], psu[1024], path[1024];
     char reason[32];
 
     assert(mkdtemp(root) != NULL);
@@ -234,7 +234,7 @@ main(void)
 
     /* Write failure restores the previously read triple. */
     {
-        char cur[512];
+        char cur[1024];
 
         assert(playos_hwpolicy_apply_tdp(root, "low", reason,
                                          sizeof(reason)) == 0);
@@ -275,7 +275,7 @@ main(void)
 
     /* Power source: Mains online/offline; absent → unknown. */
     {
-        char ac[512];
+        char ac[1024];
 
         assert(playos_hwpolicy_power_source(root) == -1);
         snprintf(ac, sizeof(ac), "%s/AC0", psu);

@@ -33,7 +33,7 @@ int playos_hwpolicy_apply_overdrive(const char *sys_root, long enabled,
 /* 1 = AC/Mains online, 0 = DC/offline, -1 = unknown (no Mains supply). */
 int playos_hwpolicy_power_source(const char *sys_root);
 
-/* Boot apply from /data/config/* and the 1 Hz AC/DC re-apply tick. */
+/* Boot apply from the persisted /data/config files and the 1 Hz AC/DC tick. */
 void playos_hwpolicy_boot_apply(struct playos_init_state *s);
 void playos_hwpolicy_tick(struct playos_init_state *s);
 
