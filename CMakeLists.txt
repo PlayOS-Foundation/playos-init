@@ -50,6 +50,7 @@ set(PLAYOS_INIT_SOURCES
     src/time_sync.c
     src/profile.c
     src/dev_env.c
+    src/store_seed.c
     # Sprint 12 security sandbox
     src/security/sandbox.c
     src/security/landlock.c
@@ -86,6 +87,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/time_sync.h
     include/playos-init/profile.h
     include/playos-init/dev_env.h
+    include/playos-init/store_seed.h
 )
 
 # ── Executable ──────────────────────────────────────────────────────
@@ -312,6 +314,15 @@ if(BUILD_TESTS)
     target_include_directories(test_profiles PRIVATE include ${PLAYOS_STORE_INCLUDE_DIR})
     target_compile_options(test_profiles PRIVATE -Wall -Wextra)
     add_test(NAME profiles COMMAND test_profiles)
+
+    # Sprint 24: default store seed helper (create-only, never overwrite)
+    add_executable(test_store_seed
+        tests/host/test_store_seed.c
+        src/store_seed.c
+    )
+    target_include_directories(test_store_seed PRIVATE include)
+    target_compile_options(test_store_seed PRIVATE -Wall -Wextra)
+    add_test(NAME store_seed COMMAND test_store_seed)
 
     # Sprint 12 security tests (seccomp/Landlock run in forked children).
     add_executable(test_security

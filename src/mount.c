@@ -18,6 +18,7 @@
 #include <limits.h>
 
 #include "playos-init/init.h"
+#include "playos-init/store_seed.h"
 #include "playos-init/mount.h"
 #include "playos-init/cmdline.h"
 #include "playos-init/boot_slot.h"
@@ -1893,6 +1894,8 @@ int playos_data_create_dirs(void)
         "/data/updates",
         "/data/config",
         "/data/bluetooth",
+        "/data/entitlements",
+        "/data/stores",
         NULL
     };
 
@@ -1911,6 +1914,32 @@ int playos_data_create_dirs(void)
         dprintf(STDERR_FILENO,
                 "playos-init: chmod /data/bluetooth failed: %s\n",
                 strerror(errno));
+
+    /* S24: device store cache + entitlement records are root-only. */
+    if (chmod("/data/entitlements", 0700) != 0 && errno != ENOENT)
+        dprintf(STDERR_FILENO,
+                "playos-init: chmod /data/entitlements failed: %s\n",
+                strerror(errno));
+    if (chmod("/data/stores", 0700) != 0 && errno != ENOENT)
+        dprintf(STDERR_FILENO,
+                "playos-init: chmod /data/stores failed: %s\n",
+                strerror(errno));
+
+    /* S24: seed the default official store record only when stores.json is
+     * absent; never overwrite user edits or an intentional removal. */
+    {
+        int seed_rc = playos_store_seed_file(
+            "/usr/share/playos/stores-default.json",
+            "/data/config/stores.json");
+        if (seed_rc == 2)
+            dprintf(STDERR_FILENO, "playos-init: seeded default store record\n");
+        else if (seed_rc == 1)
+            dprintf(STDERR_FILENO,
+                    "playos-init: no default store seed to apply\n");
+        else if (seed_rc < 0)
+            dprintf(STDERR_FILENO,
+                    "playos-init: failed to seed default store record\n");
+    }
 
     /* Validate the schema version on every mount; a fresh marker (return 1)
      * means first boot, so seed the shipped games into the new /data. */
