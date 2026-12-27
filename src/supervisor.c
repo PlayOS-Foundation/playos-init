@@ -2756,8 +2756,12 @@ pid_t playos_supervisor_launch_game(struct playos_init_state *s,
     playos_compositor_send(s, PLAYOS_IPC_TYPE_SET_EXPECTED_GAME, expected_json);
 
     pid_t pid = playos_supervisor_spawn_game(s, game_id, manifest_path);
-    if (pid <= 0)
+    if (pid <= 0) {
+        /* The compositor was told to expect this game; clear it so the
+         * foreground state does not stay in GAME_STARTING. */
+        playos_compositor_send(s, PLAYOS_IPC_TYPE_CLEAR_EXPECTED_GAME, NULL);
         return -1;
+    }
 
     /* Notify the shell asynchronously that a game started. */
     char started_json[384];
@@ -3174,6 +3178,11 @@ void playos_supervisor_game_exited(struct playos_init_state *s,
     s->game_backgrounded = 0;
     s->game_stopped      = 0;
     s->bg_since_ms       = 0;
+
+    /* A game that exits before presenting a frame never creates a toplevel,
+     * so the compositor receives no destroy event and would stay in
+     * GAME_STARTING (refusing shell text/OSK requests). Clear it explicitly. */
+    playos_compositor_send(s, PLAYOS_IPC_TYPE_CLEAR_EXPECTED_GAME, NULL);
 }
 
 /*
