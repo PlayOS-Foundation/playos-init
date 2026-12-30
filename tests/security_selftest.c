@@ -184,6 +184,38 @@ main(void)
         }
     }
 
+    /* 6b. The primary controller node must also be writable: FF_RUMBLE
+     * haptics playback writes EV_FF on a separate O_RDWR handle (Sprint 124).
+     * A root/root reserved node stays inaccessible through DAC. */
+    {
+        int fd = open_first_matching("/dev/input", "event", O_RDWR);
+        if (fd >= 0) {
+            close(fd);
+            report(1, "input_write_allowed", "evdev event node opened O_RDWR");
+        } else if (errno == ENOENT) {
+            report_skip("input_write_allowed", "no /dev/input/event* node");
+        } else {
+            int saved = errno;
+            if (saved == EACCES) {
+                /* Could be a root-only reserved node; look for a readable one. */
+                int ro = open_first_matching("/dev/input", "event", O_RDONLY);
+                if (ro < 0) {
+                    report_skip("input_write_allowed",
+                                "no group-readable evdev node");
+                } else {
+                    close(ro);
+                    snprintf(detail, sizeof(detail), "open O_RDWR failed: %s",
+                             strerror(saved));
+                    report(0, "input_write_allowed", detail);
+                }
+            } else {
+                snprintf(detail, sizeof(detail), "open failed: %s",
+                         strerror(saved));
+                report(0, "input_write_allowed", detail);
+            }
+        }
+    }
+
     /* 7. ALSA PCM nodes must stay readable/writable for audio. */
     {
         int fd = open_first_matching("/dev/snd", "pcm", O_RDWR);

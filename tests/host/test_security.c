@@ -172,6 +172,7 @@ static char ll_config[80];
 static char ll_run[80];
 static char ll_tmp[80];
 static char ll_devsnd[80];
+static char ll_devinput[80];
 static char ll_devdri[80];
 static char ll_other_profile[64];
 static char ll_vulkan[80];
@@ -188,6 +189,7 @@ setup_landlock_dirs(void)
     snprintf(ll_run, sizeof(ll_run), "%s/run", ll_root);
     snprintf(ll_tmp, sizeof(ll_tmp), "%s/scratch", ll_root);
     snprintf(ll_devsnd, sizeof(ll_devsnd), "%s/snd", ll_root);
+    snprintf(ll_devinput, sizeof(ll_devinput), "%s/input", ll_root);
     snprintf(ll_devdri, sizeof(ll_devdri), "%s/dri", ll_root);
     snprintf(ll_other_profile, sizeof(ll_other_profile), "%s/other", ll_root);
     snprintf(ll_vulkan, sizeof(ll_vulkan), "%s/vulkan-icd", ll_root);
@@ -208,6 +210,8 @@ setup_landlock_dirs(void)
     if (mkdir(ll_tmp, 0700) != 0)
         return -1;
     if (mkdir(ll_devsnd, 0755) != 0)
+        return -1;
+    if (mkdir(ll_devinput, 0755) != 0)
         return -1;
     if (mkdir(ll_devdri, 0755) != 0)
         return -1;
@@ -238,6 +242,11 @@ setup_landlock_dirs(void)
             return -1;
         close(fd);
         snprintf(path, sizeof(path), "%s/renderD128", ll_devdri);
+        fd = open(path, O_WRONLY | O_CREAT, 0660);
+        if (fd < 0)
+            return -1;
+        close(fd);
+        snprintf(path, sizeof(path), "%s/event0", ll_devinput);
         fd = open(path, O_WRONLY | O_CREAT, 0660);
         if (fd < 0)
             return -1;
@@ -276,6 +285,7 @@ child_landlock(void)
     p.lib_dir     = "/lib";
     p.usr_lib     = "/usr/lib";
     p.dev_snd     = ll_devsnd;
+    p.dev_input   = ll_devinput;
     p.dev_dri     = ll_devdri;
     p.dev_shm     = "/dev/shm";
     p.asound_conf = NULL;
@@ -344,6 +354,14 @@ child_landlock(void)
     fd = open(path, O_RDWR);
     if (fd < 0)
         return 26;
+    close(fd);
+
+    /* Allowed: open the evdev controller node read-write (Sprint 124
+     * FF_RUMBLE playback uses a separate O_RDWR haptic handle). */
+    snprintf(path, sizeof(path), "%s/event0", ll_devinput);
+    fd = open(path, O_RDWR);
+    if (fd < 0)
+        return 37;
     close(fd);
 
     /* Allowed: read the Vulkan ICD and GLVND EGL vendor JSONs (S55). */

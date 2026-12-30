@@ -301,8 +301,10 @@ playos_landlock_apply_ruleset(const struct playos_landlock_paths *p)
     /* ALSA PCM/control nodes — audio must keep working (Sprint 8). */
     if (landlock_add_path_rule(ruleset_fd, LL_DEV_RW_DIR, p->dev_snd) != 0)
         goto fail;
-    /* evdev controller nodes — libplayos reads these for gamepad input. */
-    if (landlock_add_path_rule_optional(ruleset_fd, LL_DEV_RO_DIR,
+    /* evdev controller nodes — libplayos reads these for gamepad input and
+     * opens a separate O_RDWR handle for FF_RUMBLE haptics (Sprint 124). The
+     * EC/N-KEY reserved nodes stay protected by their root:root 0600 DAC. */
+    if (landlock_add_path_rule_optional(ruleset_fd, LL_DEV_RW_DIR,
                                         p->dev_input) != 0)
         goto fail;
     /* DRM render node — client-side EGL/GLES2 needs O_RDWR. The primary
