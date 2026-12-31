@@ -177,6 +177,8 @@ static char ll_devdri[80];
 static char ll_other_profile[64];
 static char ll_vulkan[80];
 static char ll_glvnd[80];
+static char ll_resolv[80];
+static char ll_resolv_peer[80];
 
 static int
 setup_landlock_dirs(void)
@@ -194,6 +196,8 @@ setup_landlock_dirs(void)
     snprintf(ll_other_profile, sizeof(ll_other_profile), "%s/other", ll_root);
     snprintf(ll_vulkan, sizeof(ll_vulkan), "%s/vulkan-icd", ll_root);
     snprintf(ll_glvnd, sizeof(ll_glvnd), "%s/glvnd", ll_root);
+    snprintf(ll_resolv, sizeof(ll_resolv), "%s/resolv.conf", ll_root);
+    snprintf(ll_resolv_peer, sizeof(ll_resolv_peer), "%s/other.conf", ll_root);
 
     if (mkdir(ll_root, 0700) != 0)
         return -1;
@@ -261,6 +265,14 @@ setup_landlock_dirs(void)
         if (fd < 0)
             return -1;
         close(fd);
+        fd = open(ll_resolv, O_WRONLY | O_CREAT, 0644);
+        if (fd < 0)
+            return -1;
+        close(fd);
+        fd = open(ll_resolv_peer, O_WRONLY | O_CREAT, 0644);
+        if (fd < 0)
+            return -1;
+        close(fd);
     }
     return 0;
 }
@@ -291,6 +303,7 @@ child_landlock(void)
     p.asound_conf = NULL;
     p.vulkan_icd_dir = ll_vulkan;
     p.glvnd_dir      = ll_glvnd;
+    p.resolv_conf    = ll_resolv;
 
     rc = playos_landlock_apply_ruleset(&p);
     if (rc == 1)
@@ -375,6 +388,23 @@ child_landlock(void)
     if (fd < 0)
         return 36;
     close(fd);
+
+    /* Allowed: read the resolver config (single-file rule — on device
+     * /etc/resolv.conf is a symlink to /run/resolv.conf, outside the /etc
+     * directory rule). */
+    snprintf(path, sizeof(path), "%s/resolv.conf", ll_root);
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 38;
+    close(fd);
+
+    /* Denied: a sibling file next to the resolver config. */
+    snprintf(path, sizeof(path), "%s/other.conf", ll_root);
+    fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        close(fd);
+        return 39;
+    }
 
     /* Denied: read from the config dir (not in the allowlist). */
     snprintf(path, sizeof(path), "%s/secret.txt", ll_config);

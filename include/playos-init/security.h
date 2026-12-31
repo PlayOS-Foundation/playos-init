@@ -69,6 +69,9 @@ struct playos_landlock_paths {
     const char *alsa_share;   /* read+list+traverse (ALSA config tree) */
     const char *etc_dir;      /* read+list+traverse (NSS: /etc/group for
                                * ALSA dmix getgrnam("audio") under musl) */
+    const char *resolv_conf;  /* read, optional single file (/run/resolv.conf
+                               * is the target of the /etc/resolv.conf symlink;
+                               * without it musl getaddrinfo fails EAI_AGAIN) */
     const char *vulkan_icd_dir; /* read+list+traverse (Vulkan ICD JSONs)   */
     const char *glvnd_dir;      /* read+list+traverse (EGL/GL vendor JSONs)*/
 };

@@ -349,6 +349,17 @@ playos_landlock_apply_ruleset(const struct playos_landlock_paths *p)
     if (landlock_add_path_rule_optional(ruleset_fd, LL_DEV_RO_DIR,
                                         p->etc_dir) != 0)
         goto fail;
+    /* DNS resolver config. /etc/resolv.conf is a symlink to /run/resolv.conf
+     * (dhcpcd writes it), and the /etc directory rule only covers inodes
+     * under /etc — the symlink target lies outside it. Without this rule
+     * musl's resolver cannot read the nameserver list and getaddrinfo()
+     * fails with EAI_AGAIN for every network-enabled game. Read-only
+     * single-file rule; optional so a system without /run/resolv.conf
+     * still launches games. */
+    if (landlock_add_path_rule_optional(ruleset_fd,
+                                        LANDLOCK_ACCESS_FS_READ_FILE,
+                                        p->resolv_conf) != 0)
+        goto fail;
     /* Vulkan loader scans /usr/share/vulkan/icd.d for RADV/Gallium ICD
      * manifests; libglvnd/EGL scans /usr/share/glvnd for the Mesa EGL
      * vendor JSON. Both are read-only config trees needed by sandboxed
@@ -436,6 +447,7 @@ playos_security_apply_landlock(const char *game_id, const char *profile_id)
     p.asound_conf = "/etc/asound.conf";
     p.alsa_share  = "/usr/share/alsa";
     p.etc_dir     = "/etc";
+    p.resolv_conf = "/run/resolv.conf";
     p.vulkan_icd_dir = "/usr/share/vulkan/icd.d";
     p.glvnd_dir      = "/usr/share/glvnd";
 
