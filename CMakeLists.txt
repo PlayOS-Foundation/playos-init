@@ -126,6 +126,31 @@ target_include_directories(ipc-test-client PRIVATE include ipc)
 target_compile_options(ipc-test-client PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_options(ipc-test-client PRIVATE -static)
 
+# ── Desktop-hosted session host (Sprint 135; host build only) ──────
+
+option(BUILD_SESSION "Build the host playos-session target" ON)
+if(BUILD_SESSION AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(playos-session
+        session/main.c
+        session/handlers.c
+        src/profile.c
+        ipc/ipc_framing.c
+        ipc/ipc_server.c
+        ipc/lifecycle_fd.c
+        ${PLAYOS_STORE_DIR}/store.c
+    )
+    target_include_directories(playos-session PRIVATE
+        include ipc session ${PLAYOS_STORE_INCLUDE_DIR})
+    target_compile_definitions(playos-session PRIVATE
+        _POSIX_C_SOURCE=200809L
+        _DEFAULT_SOURCE
+    )
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(playos-session PRIVATE
+            -Wall -Wextra -Wno-unused-parameter)
+    endif()
+endif()
+
 # ── Compiler flags ──────────────────────────────────────────────────
 
 target_compile_options(playos-init PRIVATE
@@ -337,4 +362,14 @@ if(BUILD_TESTS)
     target_include_directories(test_security PRIVATE include src/security)
     target_compile_options(test_security PRIVATE -Wall -Wextra)
     add_test(NAME security COMMAND test_security)
+
+    # Sprint 135: playos-session host integration test (fake compositor/shell
+    # clients; game is a shell script recording its env and exiting 0).
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND AND BUILD_SESSION AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME session
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/host/test_session.py
+                    $<TARGET_FILE:playos-session>)
+    endif()
 endif()

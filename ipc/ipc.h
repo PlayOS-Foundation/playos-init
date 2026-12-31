@@ -356,6 +356,25 @@ int playos_ipc_server_check_peer(int client_fd, const char *group_name);
  */
 int playos_ipc_server_close(int server_fd, const char *path);
 
+/**
+ * Create a listening SOCK_SEQPACKET Unix socket owned by the calling user
+ * (Sprint 135, playos-session host). No chown is attempted; the socket is
+ * created with mode 0600 and only same-uid peers are accepted via
+ * playos_ipc_server_check_peer_uid().
+ *
+ * @param path       Filesystem path for the socket.
+ * @return           Listening fd on success, -1 on error.
+ */
+int playos_ipc_server_create_owned(const char *path);
+
+/**
+ * Verify that the peer on `client_fd` has the same uid as this process.
+ *
+ * @param client_fd  Connected client fd.
+ * @return           0 if same uid, -1 otherwise (or on error).
+ */
+int playos_ipc_server_check_peer_uid(int client_fd);
+
 /* ── Client-side socket helpers ────────────────────────────── */
 
 /**
