@@ -34,6 +34,7 @@
 #include "playos-init/ipc_handler.h"
 #include "playos-init/thermal.h"
 #include "playos-init/hwpolicy.h"
+#include "playos-init/removable.h"
 #include "playos-init/device_profile.h"
 #include "playos-init/recovery.h"
 #include "playos-init/time_sync.h"
@@ -703,6 +704,8 @@ int main(void)
             playos_thermal_tick(s);
             /* S98: re-apply the persisted TDP preset if AC/DC changed. */
             playos_hwpolicy_tick(s);
+            /* S140: discover/mount/eject the removable SD card. */
+            playos_removable_tick(s);
             /* Idempotent: starts the network stack once the radio's interface
              * exists (mt7921e probes asynchronously, after the first call). */
             playos_supervisor_start_network(s);

@@ -35,6 +35,7 @@
 #include "playos-init/time_sync.h"
 #include "playos-init/ipc_handler.h"
 #include "playos-init/profile.h"
+#include "playos-init/removable.h"
 
 /* ── External dependencies ───────────────────────────────────────── */
 
@@ -58,6 +59,15 @@ extern void playos_log_write(struct playos_init_state *s, const char *tag,
 static int build_status_json(char *buf, size_t size,
                              const struct playos_init_state *s)
 {
+    char removable[512];
+
+    if (playos_removable_status_json(removable, sizeof(removable)) < 0) {
+        snprintf(removable, sizeof(removable),
+                 "{\"state\":\"empty\",\"device\":null,\"fs\":null,"
+                 "\"label\":null,\"mount_path\":null,"
+                 "\"total_bytes\":0,\"free_bytes\":0}");
+    }
+
     return snprintf(buf, size,
         "{\"v\":%d,\"type\":\"%s\","
         "\"uptime\":%ld,"
@@ -69,7 +79,8 @@ static int build_status_json(char *buf, size_t size,
         "\"device_profile_schema\":%d,"
         "\"device_profile_hash\":\"%s\","
         "\"boot_stage\":%d,"
-        "\"recovery\":%d}",
+        "\"recovery\":%d,"
+        "\"removable\":%s}",
         PLAYOS_IPC_PROTOCOL_VERSION,
         PLAYOS_IPC_TYPE_STATUS_REPORT,
         (long)(time(NULL) - s->boot_time),
@@ -81,7 +92,8 @@ static int build_status_json(char *buf, size_t size,
         s->device_profile_schema,
         s->device_profile_hash,
         (int)s->boot_stage,
-        s->recovery_mode);
+        s->recovery_mode,
+        removable);
 }
 
 /*
@@ -428,6 +440,45 @@ send_hwpolicy_reply(int client_fd, int accepted, const char *reason)
                        reason ? reason : "error");
     if (len > 0 && (size_t)len < sizeof(json))
         send_raw_json(client_fd, json, (size_t)len);
+}
+
+static void
+send_eject_removable_reply(int client_fd, int accepted, const char *reason)
+{
+    char json[192];
+    int len;
+
+    if (accepted)
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"accepted\":true}",
+                       PLAYOS_IPC_PROTOCOL_VERSION,
+                       PLAYOS_IPC_TYPE_EJECT_REMOVABLE);
+    else
+        len = snprintf(json, sizeof(json),
+                       "{\"v\":%d,\"type\":\"%s\",\"accepted\":false,"
+                       "\"reason\":\"%s\"}",
+                       PLAYOS_IPC_PROTOCOL_VERSION,
+                       PLAYOS_IPC_TYPE_EJECT_REMOVABLE,
+                       reason ? reason : "failed");
+    if (len > 0 && (size_t)len < sizeof(json))
+        send_raw_json(client_fd, json, (size_t)len);
+}
+
+/* Sprint 140: unmount the removable card and latch until it is removed. */
+static void
+handle_eject_removable(struct playos_init_state *s, int client_fd)
+{
+    char reason[32] = {0};
+
+    if (playos_removable_eject(s, reason, sizeof(reason)) == 0) {
+        send_eject_removable_reply(client_fd, 1, NULL);
+    } else {
+        if (!reason[0])
+            snprintf(reason, sizeof(reason), "failed");
+        playos_log_write(s, "storage", "EjectRemovable rejected (%s)",
+                         reason);
+        send_eject_removable_reply(client_fd, 0, reason);
+    }
 }
 
 static void
@@ -1692,6 +1743,13 @@ static int handle_message(struct playos_init_state *s, int client_fd,
     /* ── SetHardwarePolicy (Sprint 98) ──────────────────────── */
     if (strcmp(msg.type, PLAYOS_IPC_TYPE_SET_HARDWARE_POLICY) == 0) {
         handle_set_hardware_policy(s, client_fd, msg.json_raw);
+        playos_ipc_message_free(&msg);
+        return 0;
+    }
+
+    /* ── EjectRemovable (Sprint 140) ────────────────────────── */
+    if (strcmp(msg.type, PLAYOS_IPC_TYPE_EJECT_REMOVABLE) == 0) {
+        handle_eject_removable(s, client_fd);
         playos_ipc_message_free(&msg);
         return 0;
     }

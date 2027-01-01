@@ -179,6 +179,7 @@ static char ll_vulkan[80];
 static char ll_glvnd[80];
 static char ll_resolv[80];
 static char ll_resolv_peer[80];
+static char ll_card[80];
 
 static int
 setup_landlock_dirs(void)
@@ -198,6 +199,7 @@ setup_landlock_dirs(void)
     snprintf(ll_glvnd, sizeof(ll_glvnd), "%s/glvnd", ll_root);
     snprintf(ll_resolv, sizeof(ll_resolv), "%s/resolv.conf", ll_root);
     snprintf(ll_resolv_peer, sizeof(ll_resolv_peer), "%s/other.conf", ll_root);
+    snprintf(ll_card, sizeof(ll_card), "%s/sdcard", ll_root);
 
     if (mkdir(ll_root, 0700) != 0)
         return -1;
@@ -222,6 +224,8 @@ setup_landlock_dirs(void)
     if (mkdir(ll_vulkan, 0755) != 0)
         return -1;
     if (mkdir(ll_glvnd, 0755) != 0)
+        return -1;
+    if (mkdir(ll_card, 0755) != 0)
         return -1;
 
     /* A file in the game dir (allowed) and one in config (forbidden). */
@@ -273,6 +277,11 @@ setup_landlock_dirs(void)
         if (fd < 0)
             return -1;
         close(fd);
+        snprintf(path, sizeof(path), "%s/card.txt", ll_card);
+        fd = open(path, O_WRONLY | O_CREAT, 0644);
+        if (fd < 0)
+            return -1;
+        close(fd);
     }
     return 0;
 }
@@ -304,6 +313,7 @@ child_landlock(void)
     p.vulkan_icd_dir = ll_vulkan;
     p.glvnd_dir      = ll_glvnd;
     p.resolv_conf    = ll_resolv;
+    p.removable_dir  = ll_card;
 
     rc = playos_landlock_apply_ruleset(&p);
     if (rc == 1)
@@ -397,6 +407,24 @@ child_landlock(void)
     if (fd < 0)
         return 38;
     close(fd);
+
+    /* Sprint 140: the card mount is readable and not writable. */
+    snprintf(path, sizeof(path), "%s/card.txt", ll_card);
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 40;
+    close(fd);
+    fd = open(path, O_WRONLY);
+    if (fd >= 0) {
+        close(fd);
+        return 41;
+    }
+    snprintf(path, sizeof(path), "%s/new.txt", ll_card);
+    fd = open(path, O_WRONLY | O_CREAT, 0644);
+    if (fd >= 0) {
+        close(fd);
+        return 42;
+    }
 
     /* Denied: a sibling file next to the resolver config. */
     snprintf(path, sizeof(path), "%s/other.conf", ll_root);

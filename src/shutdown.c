@@ -24,6 +24,7 @@
 #include "playos-init/time_sync.h"
 #include "playos-init/suspend_util.h"
 #include "playos-init/supervisor.h"
+#include "playos-init/removable.h"
 
 /* IPC framing/type constants (bundled from playos-runtime) */
 #include "ipc.h"
@@ -173,6 +174,9 @@ void playos_suspend(struct playos_init_state *s)
              * lease/route. Restart the supervised network stack so the link
              * reassociates and DHCP rebinds from a clean state. */
             playos_supervisor_network_resume(s);
+
+            /* Sprint 140: a card may have been swapped while suspended. */
+            playos_removable_after_resume(s);
 
             /* Sprint 47: the kernel corrects the clock from the persistent
              * clock on resume; verify it is still plausible and re-sync when

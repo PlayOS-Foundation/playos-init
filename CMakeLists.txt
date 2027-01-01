@@ -36,6 +36,7 @@ set(PLAYOS_INIT_SOURCES
     src/audio_debug.c
     src/thermal.c
     src/hwpolicy.c
+    src/removable.c
     src/perf_profile.c
     src/device_profile.c
     src/hwmon_names.c
@@ -76,6 +77,7 @@ set(PLAYOS_INIT_HEADERS
     include/playos-init/net_health.h
     include/playos-init/thermal.h
     include/playos-init/hwpolicy.h
+    include/playos-init/removable.h
     include/playos-init/perf_profile.h
     include/playos-init/device_profile.h
     include/playos-init/recovery.h
@@ -263,6 +265,15 @@ if(BUILD_TESTS)
     target_include_directories(test_hwpolicy PRIVATE include)
     target_compile_options(test_hwpolicy PRIVATE -Wall -Wextra)
     add_test(NAME hwpolicy COMMAND test_hwpolicy)
+
+    # Sprint 140: removable SD card scan/probe/mount-options/JSON.
+    add_executable(test_storage
+        tests/host/test_storage.c
+        src/removable.c
+    )
+    target_include_directories(test_storage PRIVATE include ipc)
+    target_compile_options(test_storage PRIVATE -Wall -Wextra)
+    add_test(NAME storage COMMAND test_storage)
 
     add_executable(test_cmdline
         tests/host/test_cmdline.c

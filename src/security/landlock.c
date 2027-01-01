@@ -370,6 +370,12 @@ playos_landlock_apply_ruleset(const struct playos_landlock_paths *p)
     if (landlock_add_path_rule_optional(ruleset_fd, LL_DEV_RO_DIR,
                                         p->glvnd_dir) != 0)
         goto fail;
+    /* Sprint 140: removable SD card contents, read-only. The rule is fixed
+     * at exec; /run/media/sdcard is mounted MS_RDONLY by playos-init and a
+     * missing path (no card) is a no-op. */
+    if (landlock_add_path_rule_optional(ruleset_fd, LL_GAME_RO,
+                                        p->removable_dir) != 0)
+        goto fail;
 
     if (syscall(SYS_landlock_restrict_self, ruleset_fd, 0) != 0)
         goto fail;
@@ -450,6 +456,7 @@ playos_security_apply_landlock(const char *game_id, const char *profile_id)
     p.resolv_conf = "/run/resolv.conf";
     p.vulkan_icd_dir = "/usr/share/vulkan/icd.d";
     p.glvnd_dir      = "/usr/share/glvnd";
+    p.removable_dir  = "/run/media/sdcard";
 
     return playos_landlock_apply_ruleset(&p);
 }

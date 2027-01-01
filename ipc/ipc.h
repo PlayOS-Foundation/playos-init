@@ -95,6 +95,12 @@ extern "C" {
 #define PLAYOS_IPC_TYPE_THERMAL_STATE_CHANGED  "ThermalStateChanged"
 #define PLAYOS_IPC_TYPE_PERF_PROFILE_CHANGED   "PerfProfileChanged"
 
+/* ── Removable storage — microSD card (Sprint 140) ─────────── */
+/* shell → init: unmount the card and latch until it is removed */
+#define PLAYOS_IPC_TYPE_EJECT_REMOVABLE       "EjectRemovable"
+/* init → shell: QueryStatus.removable changed */
+#define PLAYOS_IPC_TYPE_REMOVABLE_STORAGE_CHANGED "RemovableStorageChanged"
+
 /* ── Developer companion (Sprint 114, dev images only) ─────── */
 #define PLAYOS_IPC_TYPE_DEV_STATUS          "DevStatus"
 #define PLAYOS_IPC_TYPE_DEV_STATUS_REPORT   "DevStatusReport"

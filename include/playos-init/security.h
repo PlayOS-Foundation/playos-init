@@ -74,6 +74,8 @@ struct playos_landlock_paths {
                                * without it musl getaddrinfo fails EAI_AGAIN) */
     const char *vulkan_icd_dir; /* read+list+traverse (Vulkan ICD JSONs)   */
     const char *glvnd_dir;      /* read+list+traverse (EGL/GL vendor JSONs)*/
+    const char *removable_dir;  /* read+list, optional (/run/media/sdcard;
+                                 * the card mount is read-only in S140)   */
 };
 
 /* Apply a Landlock ruleset from explicit paths. Same return convention
