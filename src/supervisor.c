@@ -656,6 +656,14 @@ void playos_supervisor_network_resume(struct playos_init_state *s)
                      g_net.ifname);
     network_recovery_begin(s);
 
+    /* S97 follow-up: a station can be associated with an IPv4 lease/route but
+     * TX-only after s2idle. Re-arm the S114 gateway ARP probe so recovery does
+     * not declare the network healthy until the gateway actually answers; on
+     * failure the probe restarts the network stack (bounded). */
+    g_net.boot_probe_state = 0;
+    g_net.boot_probe_attempts = 0;
+    g_net.boot_probe_next_ms = 0;
+
     if (g_net.dhcpcd_pid > 0 && kill(g_net.dhcpcd_pid, SIGTERM) != 0 &&
         errno != ESRCH) {
         playos_log_write(s, "net", "post-resume: dhcpcd signal failed: %s",
