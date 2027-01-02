@@ -538,6 +538,7 @@ session_launch_game(struct playos_session *s, const char *game_id,
         close(lifecycle_r);
     s->game_pid = (int)pid;
     s->game_surface = 0;
+    s->terminating = 0;
     s->lifecycle_wr = lifecycle_w;
     s->kill_deadline_ms = 0;
     path_copy(s->game_id, sizeof(s->game_id), game_id);
@@ -551,6 +552,7 @@ session_terminate_game(struct playos_session *s)
 {
     if (s->game_pid <= 0)
         return;
+    s->terminating = 1;
     if (s->lifecycle_wr >= 0) {
         unsigned char ev = (unsigned char)PLAYOS_LIFECYCLE_TERMINATE;
         (void)!write(s->lifecycle_wr, &ev, 1);
@@ -568,7 +570,9 @@ finish_game(struct playos_session *s, int status)
     int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     int signal_num = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     char fields[512];
-    int crashed = (signal_num != 0) || (exit_code != 0);
+    /* A user-requested TerminateGame (SIGTERM/SIGKILL) is an exit, not a
+     * crash; only unexpected signals/non-zero exits report GameCrashed. */
+    int crashed = !s->terminating && ((signal_num != 0) || (exit_code != 0));
 
     session_log(s, "game %s exited: code=%d signal=%d", s->game_id,
                 exit_code, signal_num);
@@ -587,6 +591,7 @@ finish_game(struct playos_session *s, int status)
     }
     s->game_pid = 0;
     s->game_surface = 0;
+    s->terminating = 0;
     s->game_id[0] = '\0';
     s->kill_deadline_ms = 0;
 }

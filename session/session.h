@@ -33,6 +33,7 @@ struct playos_session {
     int overlay_pid;
     int game_pid;
     int game_surface;        /* GameSurfaceReady seen for the game       */
+    int terminating;         /* TerminateGame requested for the game     */
     int lifecycle_wr;        /* lifecycle pipe write end (or -1)         */
 
     long long boot_time;
