@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * test_boot_media.c — host tests for the firmware boot-medium parser (S14-T10)
  *

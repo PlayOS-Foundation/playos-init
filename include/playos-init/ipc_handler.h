@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/include/playos-init/ipc_handler.h — IPC server internals
  */

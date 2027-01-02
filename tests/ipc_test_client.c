@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * ipc_test_client.c — IPC test client for Sprint 1 integration tests
  *

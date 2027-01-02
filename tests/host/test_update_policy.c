@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_update_policy.c — update helper error policy (Sprint 23.3)
  *

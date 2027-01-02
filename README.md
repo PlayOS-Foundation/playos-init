@@ -175,4 +175,4 @@ sequenceDiagram
 
 ## License
 
-Add licensing information here if/when it becomes available.
+Licensed under **MIT** — see [`LICENSE`](LICENSE): No third-party code is bundled; see NOTICE.

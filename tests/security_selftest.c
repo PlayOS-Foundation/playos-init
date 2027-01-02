@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/tests/security_selftest.c — on-device sandbox self-test
  *

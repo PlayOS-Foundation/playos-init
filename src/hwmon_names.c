@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * hwmon_names.c — vendor-agnostic hwmon sensor classification (Sprint 13 T5)
  */

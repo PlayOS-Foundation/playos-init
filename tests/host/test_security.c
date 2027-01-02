@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/tests/host/test_security.c — Sprint 12 host tests
  *

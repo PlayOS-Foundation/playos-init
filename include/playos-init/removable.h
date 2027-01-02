@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/removable.h — removable SD card storage (Sprint 140)
  *

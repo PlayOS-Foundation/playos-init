@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * test_hwmon_names.c — host test for vendor-agnostic hwmon classification
  * (Sprint 13 T5)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/include/playos-init/update_policy.h — update helper error policy
  * (Sprint 23.3)

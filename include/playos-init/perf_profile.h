@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/perf_profile.h — performance profile wire names (Sprint 96)
  *

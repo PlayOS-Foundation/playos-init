@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * suspend_util.c — small helpers for /sys/power suspend I/O (Sprint 97)
  */

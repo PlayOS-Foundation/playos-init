@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_suspend_util.c — Sprint 97 suspend I/O helper tests.
  */

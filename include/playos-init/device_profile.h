@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/device_profile.h — device profile identity for PID 1 (Sprint 88)
  *

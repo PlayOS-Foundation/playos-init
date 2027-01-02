@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/device_profile.c — device profile identity reader (Sprint 88)
  *

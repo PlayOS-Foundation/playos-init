@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * apply_client.c — minimal IPC client to send ApplyUpdate (Sprint 11.5 T5).
  *

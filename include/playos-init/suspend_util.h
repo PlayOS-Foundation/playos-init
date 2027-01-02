@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/suspend_util.h — small helpers for /sys/power suspend I/O (Sprint 97)
  */

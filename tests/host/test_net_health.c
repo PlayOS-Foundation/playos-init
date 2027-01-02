@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_net_health.c — Sprint 97 post-resume network health probes.
  */

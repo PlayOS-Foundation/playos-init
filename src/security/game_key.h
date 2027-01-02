@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/security/game_key.h — PlayOS development manifest key
  *

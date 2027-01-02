@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_storage.c — Sprint 140 removable storage tests.
  *

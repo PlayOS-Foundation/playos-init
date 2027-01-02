@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #define _POSIX_C_SOURCE 200809L
 /*
  * playos-init/store_seed.c — seed /data/config/stores.json (Sprint 24)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/thermal.c — Thermal monitoring and EPP profile control
  *

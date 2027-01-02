@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_hwpolicy.c — Sprint 98 hardware-policy tests.
  */

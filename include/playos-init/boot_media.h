@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * boot_media.h — which medium did the firmware boot us from? (S14-T10)
  */

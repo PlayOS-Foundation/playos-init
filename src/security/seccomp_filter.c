@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/security/seccomp_filter.c — S12-T3 seccomp deny-list
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * test_cmdline.c — host tests for kernel command-line parsing (S15-T7)
  *

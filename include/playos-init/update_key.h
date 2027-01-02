@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * update_key.h — public half of the development update-signing key.
  *

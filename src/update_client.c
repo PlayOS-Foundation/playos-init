@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/update_client.c — internet update policy (Sprint 23.3)
  *

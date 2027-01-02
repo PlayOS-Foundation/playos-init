@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/time_sync.c — System time (Sprint 47, ADR-0017)
  *

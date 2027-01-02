@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/tests/host/test_profiles.c — Sprint 21 profile host tests
  *

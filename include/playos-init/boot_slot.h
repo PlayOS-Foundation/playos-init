@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/boot_slot.h — A/B boot slot accounting (Sprint 11)
  *

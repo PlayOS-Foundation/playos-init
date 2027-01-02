@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_version.c — release version ordering (Sprint 23.3)
  *

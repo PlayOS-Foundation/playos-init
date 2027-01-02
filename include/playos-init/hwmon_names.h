@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * hwmon_names.h — vendor-agnostic hwmon sensor classification
  *

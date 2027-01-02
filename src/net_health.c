@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/net_health.c — link/lease health probes (Sprint 97)
  */

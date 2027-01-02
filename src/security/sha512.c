@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/security/sha512.c — SHA-512 (FIPS 180-4)
  *

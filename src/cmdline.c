@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/cmdline.c — kernel command-line parsing (pure helpers)
  *

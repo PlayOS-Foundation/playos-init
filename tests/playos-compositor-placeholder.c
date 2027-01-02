@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-compositor-placeholder.c — Minimal compositor stub for Sprint 1
  *

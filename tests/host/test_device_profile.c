@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * test_device_profile.c — host tests for init device profile identity reader (Sprint 88)
  */

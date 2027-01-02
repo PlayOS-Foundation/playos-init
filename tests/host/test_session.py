@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Sprint 135: playos-session host integration test.
 
 Spawns the real `playos-session` binary against a temporary session root and

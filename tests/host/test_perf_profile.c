@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * test_perf_profile.c — host test for performance-profile wire mapping (Sprint 96)
  */

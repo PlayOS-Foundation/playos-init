@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/mount.h — Filesystem mounting subsystem
  */

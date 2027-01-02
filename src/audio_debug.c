@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/audio_debug.c — Best-effort audio subsystem diagnostics
  *

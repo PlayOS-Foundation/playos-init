@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/store_seed.h — seed /data/config/stores.json (Sprint 24)
  *

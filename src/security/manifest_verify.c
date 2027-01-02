@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/security/manifest_verify.c — S12-T8 manifest signatures
  *

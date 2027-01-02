@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Host test for Sprint 62 dev-companion env gating. */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L

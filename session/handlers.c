@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/session/handlers.c — control + compositor message handling for
  * playos-session (Sprint 135).

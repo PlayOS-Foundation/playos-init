@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/include/playos-init/version.h — release version ordering
  * (Sprint 23.3)

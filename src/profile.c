@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /**
  * playos-init/src/profile.c — local user profiles (Sprint 21)
  *

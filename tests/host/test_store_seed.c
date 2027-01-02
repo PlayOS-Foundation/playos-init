@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #define _POSIX_C_SOURCE 200809L
 /* test_store_seed.c — default stores.json seeding helper (Sprint 24) */
 #include "playos-init/store_seed.h"

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/mount.c — Filesystem mounting and data partition discovery
  */

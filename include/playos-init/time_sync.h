@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/include/playos-init/time_sync.h — System time (Sprint 47)
  *

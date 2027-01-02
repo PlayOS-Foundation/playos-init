@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/update.c — Immutable update bundles (Sprint 11)
  *

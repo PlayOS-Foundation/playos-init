@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-game-stub.c — Minimal game stub for lifecycle testing (Sprint 1)
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_update_v3.c — playosb-3 bundle verification (S23.1)
  *

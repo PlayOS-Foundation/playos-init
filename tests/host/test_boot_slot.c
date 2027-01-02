@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_boot_slot.c — Sprint 11 boot slot + update verification
  *

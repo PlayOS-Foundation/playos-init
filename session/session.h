@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/session/session.h — desktop-hosted PlayOS session host (Sprint 135)
  *

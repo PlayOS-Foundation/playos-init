@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/session/main.c — playos-session host service (Sprint 135)
  *

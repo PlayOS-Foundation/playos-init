@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * tests/host/test_time_sync.c — host tests for the SNTP maths (Sprint 47)
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PLAYOS_RECOVERY_H
 #define PLAYOS_RECOVERY_H
 

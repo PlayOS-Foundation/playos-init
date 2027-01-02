@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/security/landlock.c — S12-T2 Landlock filesystem allowlist
  *

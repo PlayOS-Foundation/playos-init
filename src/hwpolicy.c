@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/hwpolicy.c — human-facing hardware controls (Sprint 98)
  *

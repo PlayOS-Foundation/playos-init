@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * playos-init/src/security/sandbox.c — S12-T1 privilege reduction
  *
