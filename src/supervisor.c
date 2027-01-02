@@ -157,6 +157,7 @@ struct playos_net_sup {
     /* S114: post-boot L2 liveness probe (warm-reboot TX-only Wi-Fi). */
     int       boot_probe_state;      /* 0 wait link, 1 armed, 2 done */
     int       boot_probe_attempts;
+    int       boot_probe_tries;      /* ARP retries within one probe window */
     long long boot_probe_next_ms;
 };
 
@@ -580,6 +581,7 @@ void playos_supervisor_start_network(struct playos_init_state *s)
     g_net.started = 1;
     g_net.boot_probe_state = 0;
     g_net.boot_probe_attempts = 0;
+    g_net.boot_probe_tries = 0;
     g_net.boot_probe_next_ms = 0;
     playos_log_write(s, "net", "network stack started (if=%s)", g_net.ifname);
 }
@@ -626,6 +628,7 @@ static void network_restart_internal(struct playos_init_state *s,
     if (reset_probe) {
         g_net.boot_probe_state = 0;
         g_net.boot_probe_attempts = 0;
+        g_net.boot_probe_tries = 0;
         g_net.boot_probe_next_ms = 0;
     }
 
@@ -662,6 +665,7 @@ void playos_supervisor_network_resume(struct playos_init_state *s)
      * failure the probe restarts the network stack (bounded). */
     g_net.boot_probe_state = 0;
     g_net.boot_probe_attempts = 0;
+    g_net.boot_probe_tries = 0;
     g_net.boot_probe_next_ms = 0;
 
     if (g_net.dhcpcd_pid > 0 && kill(g_net.dhcpcd_pid, SIGTERM) != 0 &&
@@ -765,25 +769,40 @@ void playos_supervisor_network_tick(struct playos_init_state *s)
         }
         if (g_net.boot_probe_state == 0) {
             g_net.boot_probe_state = 1;
+            g_net.boot_probe_tries = 0;
             g_net.boot_probe_next_ms = now + 3000;
             return;
         }
         if (now < g_net.boot_probe_next_ms)
             return;
         {
-            int rc = playos_net_probe_gateway_arp(g_net.ifname, 800);
+            int rc = playos_net_probe_gateway_arp(g_net.ifname, 1000);
             if (rc == 1) {
                 g_net.boot_probe_state = 2;
+                g_net.boot_probe_tries = 0;
                 playos_log_write(s, "net",
                                  "post-boot network probe ok (gateway ARP)");
                 return;
             }
             if (rc < 0) {
                 g_net.boot_probe_state = 2;
+                g_net.boot_probe_tries = 0;
                 playos_log_write(s, "net",
                                  "post-boot network probe skipped (no gateway/raw socket)");
                 return;
             }
+            /* A single missed ARP reply can be a Wi-Fi scan/off-channel
+             * window (Network screen scans) or link settling; retry a few
+             * times before tearing the stack down. */
+            g_net.boot_probe_tries++;
+            if (g_net.boot_probe_tries < 3) {
+                g_net.boot_probe_next_ms = now + 2000;
+                playos_log_write(s, "net",
+                                 "network probe retry (%d/3): gateway ARP unanswered",
+                                 g_net.boot_probe_tries);
+                return;
+            }
+            g_net.boot_probe_tries = 0;
             g_net.boot_probe_attempts++;
             if (g_net.boot_probe_attempts <= 2) {
                 int attempts = g_net.boot_probe_attempts;
@@ -793,6 +812,7 @@ void playos_supervisor_network_tick(struct playos_init_state *s)
                 network_restart_internal(s, 0);
                 g_net.boot_probe_attempts = attempts;
                 g_net.boot_probe_state = 0;
+                g_net.boot_probe_tries = 0;
                 g_net.boot_probe_next_ms = 0;
                 return;
             }
