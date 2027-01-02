@@ -657,6 +657,25 @@ static int stat_mount_sizes(const char *mnt, unsigned long long *total,
     return 0;
 }
 
+/* Verify the mount point still carries the filesystem of `dev_path`.
+ * statvfs() alone succeeds against the parent tmpfs if the card mount was
+ * removed externally, so compare the mount's st_dev with the block device's
+ * st_rdev. */
+int playos_removable_mount_matches_device(const char *mount_point,
+                                          const char *dev_path)
+{
+    struct stat mst;
+    struct stat dst;
+
+    if (!mount_point || !dev_path)
+        return 0;
+    if (stat(mount_point, &mst) != 0 || stat(dev_path, &dst) != 0)
+        return 0;
+    if (!S_ISBLK(dst.st_mode))
+        return 0;
+    return mst.st_dev == dst.st_rdev;
+}
+
 static void publish_info(struct playos_init_state *s,
                          const struct playos_removable_info *next)
 {
@@ -738,8 +757,10 @@ void playos_removable_tick(struct playos_init_state *s)
     }
 
     if (g_rem.mounted && strcmp(g_rem.mounted_dev, dev) == 0) {
-        if (stat_mount_sizes(PLAYOS_REMOVABLE_MOUNT_POINT, &total, &freeb) ==
-            0) {
+        if (playos_removable_mount_matches_device(PLAYOS_REMOVABLE_MOUNT_POINT,
+                                                  dev) &&
+            stat_mount_sizes(PLAYOS_REMOVABLE_MOUNT_POINT, &total, &freeb) ==
+                0) {
             next = g_rem.info;
             next.total_bytes = total;
             next.free_bytes = freeb;
@@ -768,11 +789,15 @@ void playos_removable_tick(struct playos_init_state *s)
     if (mount(dev, PLAYOS_REMOVABLE_MOUNT_POINT, fs, MS_RDONLY, opts) != 0) {
         int saved = errno;
 
-        next.state = PLAYOS_REMOVABLE_ERROR;
-        publish_info(s, &next);
-        playos_log_write(s, "storage",
-                         "removable mount %s (%s) failed: %s", dev, fs,
-                         strerror(saved));
+        {
+            int was_error = (g_rem.info.state == PLAYOS_REMOVABLE_ERROR);
+            next.state = PLAYOS_REMOVABLE_ERROR;
+            publish_info(s, &next);
+            if (!was_error)
+                playos_log_write(s, "storage",
+                                 "removable mount %s (%s) failed: %s", dev,
+                                 fs, strerror(saved));
+        }
         return;
     }
 

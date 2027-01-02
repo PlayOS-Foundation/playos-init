@@ -72,6 +72,10 @@ int playos_removable_probe_fs(const char *dev_path, char *fs_out, size_t fs_sz,
 /* Mount data string for a probed filesystem; -1 for an unsupported one. */
 int playos_removable_mount_options(const char *fs, char *out, size_t out_sz);
 
+/* 1 when mount_point is still a mount of the block device dev_path. */
+int playos_removable_mount_matches_device(const char *mount_point,
+                                          const char *dev_path);
+
 /* Serialise struct playos_removable_info as the QueryStatus.removable JSON
  * object. Returns the length written (excluding NUL) or -1 on overflow. */
 int playos_removable_json(char *buf, size_t sz,

@@ -332,6 +332,19 @@ test_mount_options_and_json(void)
     assert(strstr(json, "\"total_bytes\":31914983424") != NULL);
     assert(strstr(json, "\"free_bytes\":12000000000") != NULL);
 
+    /* Mount-point verification: a plain directory (or a non-mount) must not
+     * be mistaken for an active card mount (the tmpfs statvfs trap). */
+    {
+        char dir[] = "/tmp/playos-test-mount-XXXXXX";
+        assert(mkdtemp(dir) != NULL);
+        assert(playos_removable_mount_matches_device(dir,
+                                                     "/dev/nonexistent") == 0);
+        assert(playos_removable_mount_matches_device(dir, "/tmp") == 0);
+        assert(playos_removable_mount_matches_device(NULL, "/dev/null") == 0);
+        assert(playos_removable_mount_matches_device(dir, NULL) == 0);
+        rmdir(dir);
+    }
+
     /* Labels are escaped, and a tiny buffer reports overflow. */
     snprintf(info.label, sizeof(info.label), "A\"B\\C");
     assert(playos_removable_json(json, sizeof(json), &info) > 0);
